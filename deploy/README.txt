@@ -7,8 +7,8 @@
 
 二、默认账号
   admin
-  首次登录密码：见部署目录 initial-accounts.txt（由程序首次启动生成）
-  登录后请立刻在「用户管理」中修改密码，并删除该文件。
+  首次登录默认密码：admin123（manager=manager123，viewer=viewer123，由 schema.sql 初始化）
+  登录后请立刻在「用户管理」中修改默认密码。
 
 三、停止
   双击 stop.bat

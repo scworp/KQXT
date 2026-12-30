@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Component;
  * Spring 之前，两者分开是两段式恢复的设计取舍。
  */
 @Component
+@Order(Ordered.LOWEST_PRECEDENCE)
 public class RestoreAuditRunner implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(RestoreAuditRunner.class);

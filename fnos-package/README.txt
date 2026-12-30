@@ -12,7 +12,7 @@
 4. 首次会自动拉取 Java 运行环境，稍等片刻
 5. 浏览器访问：http://飞牛OS的IP:8082
    默认账号：admin
-   首次登录密码：见安装目录 initial-accounts.txt（由程序首次启动生成，登录后请立即修改并删除该文件）
+   首次登录默认密码：admin123（manager=manager123，viewer=viewer123，由 schema.sql 初始化，登录后请立即修改）
 
 【方式二：Docker Compose 图形界面】
 1. 解开压缩包，得到 attendance.jar 与 docker-compose.yml

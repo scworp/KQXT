@@ -6,6 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
@@ -26,6 +28,7 @@ public class PermScanConfig {
     private static final Logger log = LoggerFactory.getLogger(PermScanConfig.class);
 
     @Bean
+    @Order(Ordered.LOWEST_PRECEDENCE)
     public ApplicationRunner permScanRunner(RequestMappingHandlerMapping mapping) {
         return args -> {
             List<String> missing = new ArrayList<>();

@@ -34,7 +34,9 @@ npm install
 npm run dev
 ```
 
-首次启动时后端自动创建 SQLite 表结构，并生成初始管理员账号与默认口令（见目录 `初始账号密码.txt`）。登录浏览器访问 `http://localhost:8082`（一体包）或 `http://localhost:81`（前端开发模式）。
+首次启动时后端自动执行 `schema.sql` 建表并导入内置节假日与默认账号：`admin / admin123`（系统管理员）、`manager / manager123`（考勤管理员）、`viewer / viewer123`（查看员）。**部署后请立即登录修改默认口令**。仓库根目录的 `初始账号密码.txt` 仅适用于本地演示/回归库，不适用于全新部署。
+
+浏览器访问 `http://localhost:8082`（一体包）或 `http://localhost:81`（前端开发模式）。
 
 ### 2. 构建前后端一体 jar
 
@@ -43,7 +45,8 @@ cd att-frontend
 npm install
 npm run lint && npm run build
 
-# 将 dist 内容复制到后端静态资源目录（清理旧 assets 后复制）
+# 将 dist 内容复制到后端静态资源目录（先建目录，如已有旧 assets 先清理）
+mkdir -p ../att-backend/src/main/resources/static
 cp -r dist/. ../att-backend/src/main/resources/static/
 
 cd ../att-backend

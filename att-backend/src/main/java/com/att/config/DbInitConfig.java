@@ -9,6 +9,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -22,6 +24,7 @@ public class DbInitConfig {
     private static final Logger log = LoggerFactory.getLogger(DbInitConfig.class);
 
     @Bean
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     public ApplicationRunner dbInitRunner(DataSource dataSource, AttUserMapper userMapper,
                                          CredentialCipher credentialCipher,
                                          com.att.service.BackupService backupService) {
