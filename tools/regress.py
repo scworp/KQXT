@@ -2729,12 +2729,17 @@ def group_mobile_static():
     check("登录页有窄屏断点", "@media (max-width: 640px)" in login)
 
     mine = read("src/views/MyAttendance.vue")
-    check("员工自助 KPI 手机两列", ':xs="12"' in mine, "仍为四列")
+    # 统计条已由旧 el-col :xs="12" 方案改为三列紧凑网格，手机端保持一行三列、块内纵向排布
+    check("员工自助 KPI 响应式统计条",
+          ".my-stats" in mine and "grid-template-columns: repeat(3" in mine
+          and "@media (max-width: 640px)" in mine,
+          "统计条需为三列网格且含手机断点")
 
     pages = ["views/DailyList.vue", "views/ExceptionList.vue", "views/HolidayList.vue",
              "views/LeaveWriteOff.vue", "views/MyAttendance.vue", "views/OpLog.vue",
              "views/UserManage.vue", "views/RuleList.vue"]
-    hit = [p for p in pages if 'class="filter-bar"' in read("src/" + p)]
+    # MyAttendance 使用组合类名 class="filter-bar my-filter"，按类名包含匹配而非精确字符串
+    hit = [p for p in pages if 'filter-bar' in read("src/" + p)]
     check("筛选条已加统一类名（>=8 页）", len(hit) >= 8, f"仅 {len(hit)} 页: {hit}")
 
 

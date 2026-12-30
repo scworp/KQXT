@@ -48,7 +48,7 @@ att:
     secret: ${ATT_WEBHOOK_SECRET:}
   iclock:
     # 中控设备密钥：配置后 /iclock/* 强制校验密钥（X-Device-Key 或 ?key=），不再按内网 IP 放行；
-    # 生产已配 ATT_ICLOCK_SECRET，固件无法带密钥时请由反代注入请求头，切勿清空密钥退回内网信任
+    # 建议部署时设置 ATT_ICLOCK_SECRET；固件无法携带密钥时可由反向代理注入请求头，勿清空密钥退回内网信任
     secret: ${ATT_ICLOCK_SECRET:}
     # 仅未配置密钥（本机联调/自动化回归）时的内网额外信任前缀，填IP前缀逗号分隔（如 "172.12.,100.64."）
     allow-prefixes: ${ATT_ICLOCK_ALLOW_PREFIXES:}
