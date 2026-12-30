@@ -8,31 +8,73 @@
 
 | 场景 | 需要安装 |
 |---|---|
-| **从源码构建（首次必须）** | JDK 17+、Maven 3.8+、Node.js 18+（含 npm） |
-| **运行一体包 · 方式 A：Docker（推荐）** | Docker（含 Compose 插件），Linux / NAS / Windows Docker Desktop 均可 |
-| **运行一体包 · 方式 B：直接运行** | 仅 JDK 17+（Windows / Linux 均可） |
+| **免构建部署（推荐）** | Docker（含 Compose 插件）；从 Release 下载预构建 `attendance.jar`，**无需 JDK / Maven / Node** |
+| **从源码构建** | JDK 17+、Maven 3.8+、Node.js 18+（含 npm） |
+| **运行一体包 · Docker（推荐）** | Docker（含 Compose 插件），Linux / NAS / Windows Docker Desktop 均可 |
+| **运行一体包 · 直接运行 jar** | 仅 JDK 17+（Windows / Linux 均可） |
 
-> 构建只需在一台机器上做一次，得到的 `attendance.jar` 可直接拷到目标服务器运行，目标机不需要装 Maven 和 Node。
+> 构建只需在一台机器上做一次；不想装构建工具链时，直接使用 [Releases](https://github.com/scworp/KQXT/releases) 提供的预构建一体包即可，它与当前源码版本对应。
 
 ---
 
-## 二、快速部署（推荐：源码构建 + Docker Compose）
+## 二、快速部署（推荐：免构建 + Docker Compose）
 
-以下 6 步在空白服务器上照抄即可，默认端口 **8082**，数据保存在部署目录的 `data/att.db`。
+默认端口 **8082**，数据保存在部署目录的 `data/att.db`。二选一：**方式一**拿到现成 jar 直接跑，或**方式二**自己从源码构建。
 
-> **仓库与运行时目录的区别**：本仓库只存放源码与部署模板。以下项目**不在 GitHub 仓库中**，由构建或安装脚本在部署机上生成：
+> **仓库与运行时目录的区别**：Git 仓库只存放源码与部署模板。以下项目**不在 Git 仓库中**：
+> - `attendance.jar`、`att-frontend/dist/`、`att-backend/target/`：构建产物；预构建 jar 通过 [Releases](https://github.com/scworp/KQXT/releases) 分发，不进 Git 历史；
 > - `data/`（含 `data/att.db`、备份目录 `data/backup/`、密钥文件 `.att-cred-key`）：生产数据库与真实人员数据，由 `install.sh` 创建，**绝不能入库**；
-> - `.env`（含随机密钥）：由 `install.sh` 自动生成，仓库只提供无密钥的 `fnos-package/.env.example`；
-> - `attendance.jar`、`att-frontend/dist/`、`att-backend/target/`：构建产物，按第 2～4 步生成。
+> - `.env`（含随机密钥）：由 `install.sh` 自动生成，仓库只提供无密钥的 `fnos-package/.env.example`。
 
-### 第 1 步：获取源码
+### 方式一：免构建部署（推荐，3 步）
+
+#### 第 1 步：获取部署模板
+
+```bash
+git clone https://github.com/scworp/KQXT.git
+# 直接把模板复制到部署目录（例如 /opt/kq），也可以只下载仓库 ZIP 后解压
+mkdir -p /opt/kq
+cp -r KQXT/fnos-package/. /opt/kq/
+cd /opt/kq
+```
+
+#### 第 2 步：下载预构建一体包
+
+```bash
+curl -L -o attendance.jar https://github.com/scworp/KQXT/releases/download/v2026.12.30/attendance.jar
+```
+
+Windows PowerShell 可用：
+
+```powershell
+Invoke-WebRequest -Uri "https://github.com/scworp/KQXT/releases/download/v2026.12.30/attendance.jar" -OutFile "attendance.jar"
+```
+
+校验下载完整性（`v2026.12.30` 的 SHA-256 为 `1ac74af06056653f6685056deec1e8d604ac3f388973b6b69b9b86e5d4f7ae4d`，其他版本见对应 Release 说明）：
+
+```bash
+sha256sum attendance.jar          # Linux / macOS
+# PowerShell: Get-FileHash attendance.jar -Algorithm SHA256
+```
+
+#### 第 3 步：生成密钥并启动
+
+```bash
+sh install.sh
+```
+
+脚本会自动做三件事：创建 `data/` 数据目录与 `data/backup/`、若 `.env` 不存在则创建并为它补齐三个独立的随机密钥（登录 Token、Webhook、设备 `/iclock`）、拉取 Java 17 镜像并后台启动容器。看到 `安装完成！` 即可，浏览器打开 `http://<服务器IP>:8082`，首次登录见「三、首次登录必做」。
+
+### 方式二：从源码构建并部署（需要改代码时）
+
+#### 第 1 步：获取源码
 
 ```bash
 git clone https://github.com/scworp/KQXT.git
 cd KQXT
 ```
 
-### 第 2 步：构建前端
+#### 第 2 步：构建前端
 
 ```bash
 cd att-frontend
@@ -42,7 +84,7 @@ npm run build
 
 产物在 `att-frontend/dist/`。
 
-### 第 3 步：把前端资源合入后端
+#### 第 3 步：把前端资源合入后端
 
 ```bash
 # 从 att-frontend 目录执行
@@ -52,7 +94,7 @@ cp -r dist/. ../att-backend/src/main/resources/static/
 
 > 如反复构建过，先清空 `../att-backend/src/main/resources/static/assets` 再复制，避免旧文件污染 jar。
 
-### 第 4 步：构建前后端一体 jar
+#### 第 4 步：构建前后端一体 jar
 
 ```bash
 cd ../att-backend
@@ -61,7 +103,7 @@ mvn -q clean package
 
 产物：`att-backend/target/att-backend-1.0.0.jar`（约 63 MB，已内含前端页面）。
 
-### 第 5 步：准备部署目录
+#### 第 5 步：准备部署目录
 
 把 `fnos-package/` 整个目录复制到服务器要放的位置（例如 `/opt/kq`），并用刚构建的 jar 覆盖其中的 `attendance.jar`：
 
@@ -76,7 +118,7 @@ cd /opt/kq
 
 ```
 /opt/kq/
-├── attendance.jar        # 第 4 步构建的一体包（仓库不入库）
+├── attendance.jar        # 方式一从 Release 下载，或方式二第 4 步构建（不进 Git 历史）
 ├── docker-compose.yml    # 仓库自带：容器编排
 ├── .env.example          # 仓库自带：环境变量示例（无密钥）
 ├── .env                  # 第 6 步 install.sh 自动生成（含密钥，不入库）
@@ -87,7 +129,7 @@ cd /opt/kq
 └── README.txt            # 仓库自带：部署与设备对接详述
 ```
 
-### 第 6 步：生成密钥并启动
+#### 第 6 步：生成密钥并启动
 
 ```bash
 sh install.sh
@@ -127,14 +169,14 @@ docker compose down              # 停止服务（数据保留）
 
 ## 四、其他运行方式
 
-### 方式 B：不用 Docker，直接运行 jar
+### 不用 Docker，直接运行 jar
 
 ```bash
 # 任意目录，按需覆盖端口与数据库路径
 java -jar attendance.jar --server.port=8082
 ```
 
-默认数据库为当前目录下的 `./att.db`，自动备份到 `./backup`（均为首次启动时生成，仓库不含数据库文件）。Windows 用户把第 4 步构建的 jar 复制到 `deploy/` 并重命名为 `attendance.jar`，双击 `start.bat` 启动、`stop.bat` 停止；配置项见 `deploy/config.bat` 与 `deploy/README.txt`。
+默认数据库为当前目录下的 `./att.db`，自动备份到 `./backup`（均为首次启动时生成，仓库不含数据库文件）。jar 可直接从 [Releases](https://github.com/scworp/KQXT/releases) 下载，也可按「方式二」自行构建。Windows 用户把 jar 复制到 `deploy/` 并重命名为 `attendance.jar`，双击 `start.bat` 启动、`stop.bat` 停止；配置项见 `deploy/config.bat` 与 `deploy/README.txt`。
 
 ### 本地开发模式（改代码时用）
 
@@ -245,4 +287,4 @@ python tools/gate.py
 
 ## 十一、版本管理
 
-源码、脚本、配置模板与本说明入库；构建产物、数据库、密钥、备份与临时工作目录均不入库（见 `.gitignore`）。修改考勤判定逻辑时，须同步补充或更新后端单测与回归用例，再运行完整门禁验证。
+源码、脚本、配置模板与本说明入库；构建产物、数据库、密钥、备份与临时工作目录均不入库（见 `.gitignore`），预构建 jar 通过 [Releases](https://github.com/scworp/KQXT/releases) 按版本分发并附 SHA-256 校验值。修改考勤判定逻辑时，须同步补充或更新后端单测与回归用例，再运行完整门禁验证。
