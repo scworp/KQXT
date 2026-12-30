@@ -20,6 +20,11 @@
 
 以下 6 步在空白服务器上照抄即可，默认端口 **8082**，数据保存在部署目录的 `data/att.db`。
 
+> **仓库与运行时目录的区别**：本仓库只存放源码与部署模板。以下项目**不在 GitHub 仓库中**，由构建或安装脚本在部署机上生成：
+> - `data/`（含 `data/att.db`、备份目录 `data/backup/`、密钥文件 `.att-cred-key`）：生产数据库与真实人员数据，由 `install.sh` 创建，**绝不能入库**；
+> - `.env`（含随机密钥）：由 `install.sh` 自动生成，仓库只提供无密钥的 `fnos-package/.env.example`；
+> - `attendance.jar`、`att-frontend/dist/`、`att-backend/target/`：构建产物，按第 2～4 步生成。
+
 ### 第 1 步：获取源码
 
 ```bash
@@ -67,17 +72,19 @@ cp att-backend/target/att-backend-1.0.0.jar /opt/kq/attendance.jar
 cd /opt/kq
 ```
 
-目录内容应为：
+目录内容应为（标注了各文件的来源）：
 
 ```
 /opt/kq/
-├── attendance.jar        # 上一步构建的一体包
-├── docker-compose.yml    # 容器编排
-├── .env                  # 端口与密钥配置
-├── install.sh            # 一键安装（自动生成密钥并启动）
-├── restore.sh            # 从备份恢复
-├── uninstall.sh          # 卸载（保留数据）
-└── README.txt            # 部署与设备对接详述
+├── attendance.jar        # 第 4 步构建的一体包（仓库不入库）
+├── docker-compose.yml    # 仓库自带：容器编排
+├── .env.example          # 仓库自带：环境变量示例（无密钥）
+├── .env                  # 第 6 步 install.sh 自动生成（含密钥，不入库）
+├── data/                 # 第 6 步 install.sh 自动创建（数据库与备份，不入库）
+├── install.sh            # 仓库自带：一键安装（自动生成密钥并启动）
+├── restore.sh            # 仓库自带：从备份恢复
+├── uninstall.sh          # 仓库自带：卸载（保留数据）
+└── README.txt            # 仓库自带：部署与设备对接详述
 ```
 
 ### 第 6 步：生成密钥并启动
@@ -86,10 +93,10 @@ cd /opt/kq
 sh install.sh
 ```
 
-脚本会自动做三件事：创建 `data/` 数据目录、为 `.env` 补齐三个独立的随机密钥（登录 Token、Webhook、设备 `/iclock`）、拉取 Java 17 镜像并后台启动容器。看到 `安装完成！` 即可。
+脚本会自动做三件事：创建 `data/` 数据目录与 `data/backup/`（源码仓库中没有 `data/`）、若 `.env` 不存在则创建并为它补齐三个独立的随机密钥（登录 Token、Webhook、设备 `/iclock`）、拉取 Java 17 镜像并后台启动容器。看到 `安装完成！` 即可。
 
 - 浏览器打开：`http://<服务器IP>:8082`
-- 若不想用脚本，也可手工配置 `.env` 后执行 `docker compose up -d`（详见 `fnos-package/README.txt`）
+- 若不想用脚本，可先 `cp .env.example .env` 并填好三个密钥，创建 `data/` 目录后执行 `docker compose up -d`（详见 `fnos-package/README.txt`）
 - 常用运维命令（在 `/opt/kq` 下执行）：
 
 ```bash
@@ -113,7 +120,7 @@ docker compose down              # 停止服务（数据保留）
 
 1. 用 `admin / admin123` 登录，**立即在「用户管理」修改默认口令**。
 2. 确认防火墙已放行 8082 端口（Linux 例如 `firewall-cmd --add-port=8082/tcp --permanent && firewall-cmd --reload`）。
-3. 如需对接考勤机，在「设备管理」配置设备，并在 `.env` 中保管好 `ATT_WEBHOOK_SECRET` / `ATT_ICLOCK_SECRET`（配置后 `/iclock` 强制校验密钥）。详见 `fnos-package/README.txt`「设备对接」。
+3. 如需对接考勤机，在「设备管理」配置设备，并在 `.env` 中保管好 `ATT_WEBHOOK_SECRET` / `ATT_ICLOCK_SECRET`（配置后 `/iclock` 强制校验密钥）。详见 `deploy/README.txt`「六、设备对接」。
 4. **妥善备份以下三项，丢失后需重新录入设备密码或导致登录态失效**：`/opt/kq/data/att.db`、`/opt/kq/data/.att-cred-key`、`/opt/kq/.env`。
 
 ---
@@ -127,7 +134,7 @@ docker compose down              # 停止服务（数据保留）
 java -jar attendance.jar --server.port=8082
 ```
 
-默认数据库为当前目录下的 `./att.db`，自动备份到 `./backup`。Windows 用户可直接将 `deploy/` 目录中的 `attendance.jar` 与脚本放在一起，双击 `start.bat` 启动、`stop.bat` 停止；配置项见 `deploy/config.bat` 与 `deploy/README.txt`。
+默认数据库为当前目录下的 `./att.db`，自动备份到 `./backup`（均为首次启动时生成，仓库不含数据库文件）。Windows 用户把第 4 步构建的 jar 复制到 `deploy/` 并重命名为 `attendance.jar`，双击 `start.bat` 启动、`stop.bat` 停止；配置项见 `deploy/config.bat` 与 `deploy/README.txt`。
 
 ### 本地开发模式（改代码时用）
 
@@ -162,7 +169,7 @@ cd att-frontend && npm install && npm run dev
 | `ATT_TASK_CATCHUP_DAYS` | `7` | 启动时补算近 N 天缺失的日终汇总，`0` 关闭 |
 | `ATT_ZK_ALLOW_LOOPBACK` | `false` | 仅本机联调外部考勤模拟服务时设为 `true` |
 
-**安全提示**：`.env`、`.att-token-secret`、`.att-cred-key`、`att.db`、`backup/` 均已被 `.gitignore` 排除，请勿提交仓库或随压缩包外发。
+**安全提示**：`.env`、`.att-token-secret`、`.att-cred-key`、`att.db`、`data/`、`backup/` 均已被 `.gitignore` 排除；仓库内仅提供无密钥的 `fnos-package/.env.example`。请勿把含密钥或真实数据的文件提交仓库或随压缩包外发。
 
 ---
 
@@ -173,7 +180,7 @@ cd att-frontend && npm install && npm run dev
 | `att-backend/` | Java 后端源码、Mapper XML、建表脚本 `schema.sql`、节假日 JSON 与 JUnit 单测；`pom.xml` 为 Maven 入口 |
 | `att-frontend/` | Vue 3 前端源码（视图、组件、路由、工具）；`package.json` 提供 `dev` / `lint` / `build` |
 | `deploy/` | Windows 原生部署脚本与说明（`start.bat`、`stop.bat`、`config.bat`、`run.ps1`、`restore.ps1`、`README.txt`） |
-| `fnos-package/` | Docker Compose 部署模板与脚本（`docker-compose.yml`、`.env` 模板、`install.sh`、`restore.sh`、`uninstall.sh`、`README.txt`） |
+| `fnos-package/` | Docker Compose 部署模板与脚本（`docker-compose.yml`、`.env.example`、`install.sh`、`restore.sh`、`uninstall.sh`、`README.txt`）；`.env` 与 `data/` 不入库，由 `install.sh` 生成 |
 | `tools/` | 回归与门禁脚本：`gate.py` / `gate.bat`、`regress.py`、`extra_test.py` |
 | `start.ps1` | 本地一键启动脚本 |
 | `初始账号密码.txt` | 本地演示/回归库口令参考（**不适用于全新部署，不含生产口令**） |
