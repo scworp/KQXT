@@ -1,0 +1,308 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.att.mapper.AttRecordMapper">
+
+    <select id="findByPersonTime" resultType="com.att.entity.AttRecord">
+        SELECT * FROM att_record
+        WHERE att_number = #{attNumber} AND punch_time = #{punchTime}
+        LIMIT 1
+    </select>
+
+    <select id="selectByExternalId" resultType="com.att.entity.AttRecord">
+        SELECT * FROM att_record
+        WHERE external_id = #{externalId}
+        LIMIT 1
+    </select>
+
+    <!-- 外部考勤投影更新：显式写出全部可变列，允许空值覆盖（如 machine_no/compare_method 置空） -->
+    <update id="updateExternalProjection" parameterType="com.att.entity.AttRecord">
+        UPDATE att_record
+        SET person_id = #{personId},
+            person_name = #{personName},
+            att_number = #{attNumber},
+            department = #{department},
+            punch_time = #{punchTime},
+            punch_type = #{punchType},
+            raw_status = #{rawStatus},
+            machine_no = #{machineNo},
+            compare_method = #{compareMethod},
+            has_mask = #{hasMask},
+            temperature = #{temperature},
+            source = #{source},
+            serial_no = #{serialNo},
+            external_id = #{externalId}
+        WHERE id = #{id}
+    </update>
+
+    <select id="selectByDateRange" resultType="com.att.entity.AttRecord">
+        SELECT * FROM att_record
+        WHERE punch_time BETWEEN #{startTime} AND #{endTime}
+        ORDER BY punch_time ASC
+    </select>
+
+    <!-- 记录页状态判定用：一次取回本页涉及人员的当天全部打卡，避免按天 N 次查询 -->
+    <select id="selectByPersonsAndRange" resultType="com.att.entity.AttRecord">
+        SELECT * FROM att_record
+        WHERE punch_time BETWEEN #{startTime} AND #{endTime}
+          AND att_number IN
+        <foreach collection="attNumbers" item="a" open="(" separator="," close=")">
+            #{a}
+        </foreach>
+        ORDER BY punch_time ASC
+    </select>
+
+    <!-- 人员列表/花名册用：按考勤号批量取最后一次真实打卡（排除白名单 EXEMPT 补卡），走 uq_record_person_time 覆盖索引 -->
+    <select id="selectLastRealPunchByAttNumbers" resultType="java.util.Map">
+        SELECT att_number, MAX(punch_time) AS punch_time
+        FROM att_record
+        WHERE COALESCE(source, '') &lt;&gt; 'EXEMPT'
+          AND att_number IN
+        <foreach collection="attNumbers" item="a" open="(" separator="," close=")">
+            #{a}
+        </foreach>
+        GROUP BY att_number
+    </select>
+
+    <!-- 白名单人员用：最后一次打卡含 EXEMPT 自动生成卡（白名单人员采纳最后一次自动生成时间，不暴露身份） -->
+    <select id="selectLastPunchByAttNumbers" resultType="java.util.Map">
+        SELECT att_number, MAX(punch_time) AS punch_time
+        FROM att_record
+        WHERE att_number IN
+        <foreach collection="attNumbers" item="a" open="(" separator="," close=")">
+            #{a}
+        </foreach>
+        GROUP BY att_number
+    </select>
+
+    <select id="countTodayPersons" resultType="int">
+        SELECT COUNT(DISTINCT att_number) FROM att_record
+        WHERE DATE(punch_time) = #{date}
+    </select>
+
+    <select id="countByDepartment" resultType="java.util.Map">
+        SELECT department AS dept, COUNT(DISTINCT att_number) AS personCount
+        FROM att_record
+        WHERE punch_time BETWEEN #{startTime} AND #{endTime}
+        GROUP BY department
+        ORDER BY personCount DESC
+    </select>
+
+    <select id="selectDistinctDates" resultType="java.lang.String">
+        SELECT DISTINCT DATE(punch_time) AS d FROM att_record ORDER BY d DESC
+    </select>
+
+    <!-- ===== 按「人员+日期」聚合（记录页按天合并视图） ===== -->
+    <sql id="personDayWhere">
+        <where>
+            <if test="attNumber != null and attNumber != ''">AND att_number = #{attNumber}</if>
+            <if test="personName != null and personName != ''">AND person_name LIKE CONCAT('%', #{personName}, '%')</if>
+            <if test="deptNames != null and deptNames.size() > 0">AND department IN
+                <foreach collection="deptNames" item="dn" open="(" separator="," close=")">#{dn}</foreach>
+            </if>
+            <if test="punchType != null and punchType != ''">AND punch_type = #{punchType}</if>
+            <if test="startTime != null">AND punch_time &gt;= #{startTime}</if>
+            <if test="endTime != null">AND punch_time &lt;= #{endTime}</if>
+            <!-- 默认排除离职人员离职日之后的记录；showDeparted=true 时查看全部。
+                 外层表名必须写全 att_record.att_number（dp 同名列会遮蔽） -->
+            <if test="!showDeparted">AND NOT EXISTS (SELECT 1 FROM att_person dp
+                WHERE dp.att_number = att_record.att_number
+                  AND dp.deleted = 0 AND dp.status = 0
+                  AND dp.leave_date IS NOT NULL AND dp.leave_date != ''
+                  AND DATE(punch_time) &gt; DATE(dp.leave_date))</if>
+        </where>
+    </sql>
+
+    <!--
+      按「人员+日期」聚合（记录页按天合并视图）：
+      第一分支：实际打卡记录聚合；第二分支：全天无任何打卡的在职人员补行（absent=1）。
+      补行口径与日汇总一致：排除法定节假日/调休（att_holiday 非 WORK）与双休日，
+      仅工作日生成；状态判定在 Java 层复用日汇总逻辑（空记录 → 全缺卡）。
+      按动作（punchType）筛选时补行不适用（无打卡即无动作），予以排除。
+    -->
+    <sql id="absentDayRows">
+        SELECT p.att_number,
+               p.name,
+               p.department,
+               d.day,
+               0 AS punchCount,
+               '' AS firstTime,
+               '' AS lastTime,
+               1 AS absent
+        FROM att_person p
+        CROSS JOIN days d
+        LEFT JOIN rd ON rd.att_number = p.att_number AND rd.d = d.day
+        WHERE p.deleted = 0
+          AND (p.status = 1
+               OR (p.status = 0 AND p.leave_date IS NOT NULL AND p.leave_date != ''
+                   AND DATE(d.day) &lt;= DATE(p.leave_date)))
+          AND rd.att_number IS NULL
+          AND (strftime('%w', d.day) NOT IN ('0', '6'))
+          AND NOT EXISTS (SELECT 1 FROM att_holiday h WHERE h.date = d.day AND h.type != 'WORK')
+          <!-- 免考勤人员默认不补「全天未打卡」缺卡行，与日汇总 activeOnDay/isExemptOn 同口径；
+               showExempt=true 时补回，由 Java 层标 EXEMPT 状态与「免考勤」标签供甄别 -->
+          <if test="!showExempt">
+          AND NOT (p.attendance_exempt = 1
+              AND (p.exempt_start IS NULL OR p.exempt_start = '' OR p.exempt_start &lt;= DATE(d.day))
+              AND (p.exempt_end IS NULL OR p.exempt_end = '' OR p.exempt_end &gt;= DATE(d.day)))
+          </if>
+          <if test="attNumber != null and attNumber != ''">AND p.att_number = #{attNumber}</if>
+          <if test="personName != null and personName != ''">AND p.name LIKE CONCAT('%', #{personName}, '%')</if>
+          <if test="deptNames != null and deptNames.size() > 0">AND p.department IN
+              <foreach collection="deptNames" item="dn" open="(" separator="," close=")">#{dn}</foreach>
+          </if>
+          <if test="punchType != null and punchType != ''">AND 1 = 0</if>
+    </sql>
+
+    <sql id="absentDayCte">
+        WITH RECURSIVE days(day) AS (
+            SELECT DATE(#{startDate})
+            UNION ALL SELECT DATE(day, '+1 day') FROM days WHERE day &lt; DATE(#{endDate})
+        ),
+        rd AS (
+            SELECT att_number, DATE(punch_time) AS d
+            FROM att_record
+            WHERE punch_time &gt;= #{startTime} AND punch_time &lt;= #{endTime}
+            GROUP BY att_number, DATE(punch_time)
+        )
+    </sql>
+
+    <select id="selectPersonDayGroups" resultType="java.util.Map">
+        <include refid="absentDayCte"/>
+        SELECT * FROM (
+            SELECT att_number AS attNumber,
+                   MAX(person_name) AS personName,
+                   MAX(department) AS department,
+                   DATE(punch_time) AS day,
+                   COUNT(*) AS punchCount,
+                   MIN(punch_time) AS firstTime,
+                   MAX(punch_time) AS lastTime,
+                   0 AS absent
+            FROM att_record
+            <include refid="personDayWhere"/>
+            GROUP BY att_number, DATE(punch_time)
+            UNION ALL
+            <include refid="absentDayRows"/>
+        ) t
+        ORDER BY day DESC, attNumber
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <!-- 区间内"无现存人员档案"的打卡人天（已删除人员 / 无档案的遗留打卡）。
+         口径说明：只排除 deleted=0 的档案，所以已离职但档案仍在的人员不在此列 ——
+         他们离职日之前照常计入汇总、离职日之后的记录页也已隐藏，两边一致，不需要在这里补差。
+         LIMIT 保护：避免异常数据下返回海量行把响应撑爆（前端只需要条数）。 -->
+    <select id="selectUnarchivedPersonDays" resultType="java.util.Map">
+        SELECT DISTINCT r.att_number AS attNumber, DATE(r.punch_time) AS day
+        FROM att_record r
+        WHERE r.punch_time &gt;= #{startTime} AND r.punch_time &lt;= #{endTime}
+          AND NOT EXISTS (
+              SELECT 1 FROM att_person p
+              WHERE p.att_number = r.att_number AND p.deleted = 0
+          )
+        LIMIT 100000
+    </select>
+
+    <select id="countPersonDayGroups" resultType="long">
+        <include refid="absentDayCte"/>
+        SELECT COUNT(*) FROM (
+            SELECT att_number,
+                   MAX(person_name),
+                   MAX(department),
+                   DATE(punch_time),
+                   COUNT(*),
+                   MIN(punch_time),
+                   MAX(punch_time),
+                   0 AS absent
+            FROM att_record
+            <include refid="personDayWhere"/>
+            GROUP BY att_number, DATE(punch_time)
+            UNION ALL
+            <include refid="absentDayRows"/>
+        ) t
+    </select>
+
+    <!-- ==================== 导入批次撤销 ==================== -->
+
+    <select id="selectImportBatches" resultType="java.util.Map">
+        SELECT import_batch              AS batchNo,
+               COUNT(*)                  AS recordCount,
+               COUNT(DISTINCT att_number) AS personCount,
+               MIN(punch_time)           AS dataStart,
+               MAX(punch_time)           AS dataEnd,
+               MAX(create_time)          AS importTime,
+               MAX(import_user)          AS importUser
+        FROM att_record
+        WHERE import_batch IS NOT NULL AND import_batch &lt;&gt; ''
+        <if test="importUser != null">
+          AND import_user = #{importUser}
+        </if>
+        GROUP BY import_batch
+        ORDER BY importTime DESC, batchNo DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectImportBatchOwner" resultType="java.lang.String">
+        SELECT MAX(import_user) FROM att_record WHERE import_batch = #{batch}
+    </select>
+
+    <select id="countByImportBatch" resultType="int">
+        SELECT COUNT(*) FROM att_record WHERE import_batch = #{batch}
+    </select>
+
+    <select id="countPersonsByImportBatch" resultType="int">
+        SELECT COUNT(DISTINCT att_number) FROM att_record WHERE import_batch = #{batch}
+    </select>
+
+    <select id="countFixesForBatch" resultType="int">
+        SELECT COUNT(*) FROM att_status_fix f
+        WHERE EXISTS (
+            SELECT 1 FROM att_record r
+            WHERE r.import_batch = #{batch}
+              AND r.att_number = f.att_number
+              AND DATE(r.punch_time) = f.date
+        )
+    </select>
+
+    <!-- 必须在删除记录之前执行：批次记录还在，才能圈定「本批人天」 -->
+    <delete id="deleteOrphanDailyByBatch">
+        DELETE FROM att_daily
+        WHERE EXISTS (
+            SELECT 1 FROM att_record r
+            WHERE r.import_batch = #{batch}
+              AND r.att_number = att_daily.att_number
+              AND DATE(r.punch_time) = att_daily.date
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM att_record r2
+            WHERE r2.att_number = att_daily.att_number
+              AND DATE(r2.punch_time) = att_daily.date
+              AND (r2.import_batch IS NULL OR r2.import_batch &lt;&gt; #{batch})
+        )
+    </delete>
+
+    <delete id="deleteByImportBatch">
+        DELETE FROM att_record WHERE import_batch = #{batch}
+    </delete>
+
+    <!-- 导入后自动对账：窗口内设备推送原始记录（source=DEVICE） -->
+    <select id="selectDeviceRecords" resultType="com.att.entity.AttRecord">
+        SELECT * FROM att_record
+        WHERE source = 'DEVICE'
+          AND punch_time BETWEEN #{start} AND #{end}
+        ORDER BY punch_time ASC
+    </select>
+
+    <!-- 异常模式（设备漏采）：按日期×机器聚合上午时段(06:00–11:00)条数与总条数 -->
+    <select id="selectMachineDayStats" resultType="java.util.Map">
+        SELECT substr(punch_time, 1, 10) AS d,
+               machine_no                AS machineNo,
+               SUM(CASE WHEN substr(punch_time, 12, 5) &gt;= '06:00'
+                         AND substr(punch_time, 12, 5) &lt; '11:00' THEN 1 ELSE 0 END) AS morning,
+               COUNT(*)                  AS total
+        FROM att_record
+        WHERE punch_time BETWEEN #{start} AND #{end}
+          AND machine_no IS NOT NULL AND TRIM(machine_no) &lt;&gt; ''
+        GROUP BY substr(punch_time, 1, 10), machine_no
+    </select>
+
+</mapper>

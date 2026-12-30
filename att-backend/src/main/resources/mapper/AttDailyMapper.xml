@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.att.mapper.AttDailyMapper">
+
+    <select id="selectByDate" resultType="com.att.entity.AttDaily">
+        SELECT * FROM att_daily WHERE date = #{date} ORDER BY department, person_name
+    </select>
+
+    <select id="selectByDateRange" resultType="com.att.entity.AttDaily">
+        SELECT * FROM att_daily
+        WHERE date BETWEEN #{startDate} AND #{endDate}
+        ORDER BY date DESC, department, person_name
+    </select>
+
+    <select id="selectByPersonAndRange" resultType="com.att.entity.AttDaily">
+        SELECT * FROM att_daily
+        WHERE att_number = #{attNumber}
+        AND date BETWEEN #{startDate} AND #{endDate}
+        ORDER BY date ASC
+    </select>
+
+    <select id="countByStatus" resultType="int">
+        SELECT COUNT(*) FROM att_daily
+        WHERE date = #{date}
+        <if test="status != null and status != ''">
+            AND (morning_status = #{status} OR afternoon_status = #{status})
+        </if>
+    </select>
+
+    <select id="summaryByDepartment" resultType="java.util.Map">
+        SELECT
+            department AS dept,
+            COUNT(*) AS totalDays,
+            SUM(CASE WHEN morning_status = 'LATE' OR afternoon_status = 'LATE' THEN 1 ELSE 0 END) AS lateCount,
+            SUM(CASE WHEN morning_status = 'MISSING' OR afternoon_status = 'MISSING' THEN 1 ELSE 0 END) AS missingCount
+        FROM att_daily
+        WHERE date BETWEEN #{startDate} AND #{endDate}
+        GROUP BY department
+        ORDER BY lateCount DESC
+    </select>
+
+</mapper>

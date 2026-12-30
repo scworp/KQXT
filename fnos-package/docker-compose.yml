@@ -1,0 +1,44 @@
+services:
+  attendance:
+    image: eclipse-temurin:17-jre
+    container_name: kq-attendance
+    restart: unless-stopped
+    network_mode: host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command:
+      - java
+      - -Xms128m
+      - -Xmx1024m
+      - -Djava.net.preferIPv4Stack=true
+      - -jar
+      - /app/attendance.jar
+      - --server.port=8082
+      - --spring.datasource.url=jdbc:sqlite:/data/att.db?journal_mode=WAL&busy_timeout=5000
+    environment:
+      # 密钥优先取 .env；未配置时程序自动生成随机密钥并持久化到 /data 卷（重启不丢失）
+      ATT_TOKEN_SECRET: ${ATT_TOKEN_SECRET:-}
+      ATT_TOKEN_SECRET_FILE: /data/.att-token-secret
+      ATT_WEBHOOK_SECRET: ${ATT_WEBHOOK_SECRET:-}
+      ATT_ICLOCK_SECRET: ${ATT_ICLOCK_SECRET:-}
+      ATT_ICLOCK_ALLOW_PREFIXES: ${ATT_ICLOCK_ALLOW_PREFIXES:-}
+      # D-15：设备凭据（comm_key/http_pass）加密密钥；未配置时自动生成并持久化到 /data（勿丢失，否则需重填设备密码）
+      ATT_CRED_KEY: ${ATT_CRED_KEY:-}
+      ATT_CRED_KEY_FILE: /data/.att-cred-key
+      ATT_BACKUP_DIR: /data/backup
+      # 可选：备份副本目录（如挂载到容器的另一块盘/NAS 共享）与保留份数；留空=不复制副本
+      ATT_BACKUP_REPLICA_DIR: ${ATT_BACKUP_REPLICA_DIR:-}
+      ATT_BACKUP_KEEP: ${ATT_BACKUP_KEEP:-14}
+      ATT_BACKUP_REPLICA_KEEP: ${ATT_BACKUP_REPLICA_KEEP:-7}
+      # 启动时补算最近 N 天缺失的日终汇总（0=关闭）
+      ATT_TASK_CATCHUP_DAYS: ${ATT_TASK_CATCHUP_DAYS:-7}
+      ATT_LOG_LEVEL: ${ATT_LOG_LEVEL:-info}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./attendance.jar:/app/attendance.jar:ro
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

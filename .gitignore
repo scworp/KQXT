@@ -1,0 +1,65 @@
+# 构建产物
+att-backend/target/
+att-frontend/dist/
+att-frontend/node_modules/
+
+# 数据库与临时文件（生产数据不入库）
+att.db
+att.db-wal
+att.db-shm
+*.log
+backup/
+data/
+# 临时目录整体忽略；回归脚本权威位置在 tools/regress.py（随版本管理）
+.temp/*
+# 回归脚本运行时生成的临时测试文件（脚本所在目录落盘）
+tools/r_*.csv
+tools/leave-sample.csv
+tools/leave-smart.csv
+tools/_extra_*.csv
+tools/_extra_error.log
+# Python 语法检查/运行缓存
+__pycache__/
+*.pyc
+
+# ===== 密钥与凭据（严禁入版本库）=====
+# 环境变量/部署配置里含 Token 签名密钥与设备密钥
+.env
+.env.local
+.env.*.local
+# Token 随机密钥持久化文件（JwtUtil 生成）
+.att-token-secret
+*.att-token-secret
+# 设备凭据/外部考勤密码加密密钥持久化文件（CredentialCipher 生成，默认 ./.att-cred-key）
+.att-cred-key
+*.att-cred-key
+# 运行时生成的初始账号密码导出文件（含明文口令）
+initial-accounts.txt
+# 说明：根目录 初始账号密码.txt 仅含本地演示/回归库口令，按项目口径随仓库提供
+
+# ===== 本机运维文档（含真实运行数据与本机路径，不进入公开仓库）=====
+考勤管理员操作手册.html
+考勤管理员操作手册.pdf
+*-2026-*.md
+
+# ===== 部署包与大二进制 =====
+release/
+deploy/*.jar
+deploy/*.jar.bak*
+deploy/attendance-deploy/
+deploy/logs/
+fnos-package/*.jar
+fnos-package/*.jar.bak*
+fnos-package/data/
+# 前端构建产物（由 npm run build 生成后复制进 jar，不入库）
+att-backend/src/main/resources/static/
+att-frontend/dist_b_*/
+att-backend/src/main/.temp/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 工作区助手数据（本地路径与记忆，不入产品库）
+.workbuddy/

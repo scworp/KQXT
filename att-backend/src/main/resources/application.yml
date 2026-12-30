@@ -1,0 +1,74 @@
+server:
+  port: 8082
+
+spring:
+  task:
+    scheduling:
+      # 定时任务默认共用单线程：每分钟的设备拉取一旦网络阻塞，会拖慢 00:05 日终汇总、02:00 备份等任务。
+      # 拆 2 个线程：高频拉取与低频日终互不阻塞（任务本身幂等，并行安全）
+      pool:
+        size: 2
+  datasource:
+    # WAL模式提升读写并发；数据库路径支持环境变量 ATT_DB 覆盖
+    # 默认使用当前工作目录下的 att.db；部署时可通过环境变量 ATT_DB 或 compose 启动参数覆盖
+    url: jdbc:sqlite:${ATT_DB:./att.db}?journal_mode=WAL&busy_timeout=5000
+    driver-class-name: org.sqlite.JDBC
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+att:
+  token:
+    # Token签名密钥：生产必须通过环境变量 ATT_TOKEN_SECRET 设置；留空则自动生成随机密钥并持久化到密钥文件
+    secret: ${ATT_TOKEN_SECRET:}
+    # 未配置环境变量时，随机密钥的持久化文件路径
+    secret-file: ${ATT_TOKEN_SECRET_FILE:./.att-token-secret}
+  device:
+    # 设备超过该小时数未推送数据即标记离线
+    offline-hours: 24
+  backup:
+    # 数据库备份目录（启动备份 + 每日 02:00 备份，保留最近 N 份）
+    dir: ${ATT_BACKUP_DIR:./backup}
+    # 备份副本目录（可选，如挂载的群晖共享）：每次备份后复制一份，应对本机磁盘损坏；留空=不复制
+    replica-dir: ${ATT_BACKUP_REPLICA_DIR:}
+    keep: ${ATT_BACKUP_KEEP:14}
+    replica-keep: ${ATT_BACKUP_REPLICA_KEEP:7}
+  task:
+    # 启动时补算最近 N 天缺失的日终汇总（0=关闭；上限 29 天）
+    catchup-days: ${ATT_TASK_CATCHUP_DAYS:7}
+  security:
+    # D-15：设备凭据（comm_key / http_pass）应用层 AES-256-GCM 加密密钥；
+    # 生产建议通过环境变量 ATT_CRED_KEY 注入（多实例共享同一密钥），留空则自动生成并持久化到密钥文件
+    cred-key: ${ATT_CRED_KEY:}
+    cred-key-file: ${ATT_CRED_KEY_FILE:./.att-cred-key}
+  webhook:
+    # 设备推送密钥：终端以 X-Device-Key 头或 ?key= 参数携带；留空时仅允许本机(127.0.0.1)访问
+    # 生产启用：设置环境变量 ATT_WEBHOOK_SECRET=<随机串>
+    secret: ${ATT_WEBHOOK_SECRET:}
+  iclock:
+    # 中控设备密钥：配置后 /iclock/* 强制校验密钥（X-Device-Key 或 ?key=），不再按内网 IP 放行；
+    # 生产已配 ATT_ICLOCK_SECRET，固件无法带密钥时请由反代注入请求头，切勿清空密钥退回内网信任
+    secret: ${ATT_ICLOCK_SECRET:}
+    # 仅未配置密钥（本机联调/自动化回归）时的内网额外信任前缀，填IP前缀逗号分隔（如 "172.12.,100.64."）
+    allow-prefixes: ${ATT_ICLOCK_ALLOW_PREFIXES:}
+  cors:
+    # 允许跨域的前端源，逗号分隔；同源部署时可用默认值
+    origins: ${ATT_CORS_ORIGINS:http://localhost:81,http://127.0.0.1:81}
+  zk:
+    # 外部考勤同步目标地址策略：默认拒绝环回(127/8、::1、localhost)、链路本地、未指定、组播地址，防管理员级 SSRF
+    # 仅本机联调/自动化回归访问 127.0.0.1 模拟服务时显式设为 true（生产保持 false）
+    allow-loopback: ${ATT_ZK_ALLOW_LOOPBACK:false}
+
+mybatis-plus:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+logging:
+  level:
+    # 生产建议 info；排查问题时可用环境变量 ATT_LOG_LEVEL=debug 临时打开
+    com.att: ${ATT_LOG_LEVEL:info}
