@@ -103,8 +103,8 @@ class OutingStatsCalculatorTest {
     @DisplayName("月均折算 ≥3 次判为高频，部门高频人数与部门排序正确")
     void highFreqAndDeptRanking() {
         List<OutingStatsCalculator.FixRow> rows = new ArrayList<>();
-        for (int i = 2; i <= 5; i++) {
-            rows.add(row("A1", String.format("2026-12-%02d", i), 1, "出差", "调研"));
+        for (int d : List.of(2, 3, 4, 8)) { // 均为工作日（12-05 为周六，不计入分子）
+            rows.add(row("A1", String.format("2026-12-%02d", d), 1, "出差", "调研"));
         }
         rows.add(row("A2", "2026-12-02", 2, "开会", "会议"));
         Map<String, Object> r = compute(rows, OutingStatsService.DEFAULT_TYPES, true, null, 3);
@@ -178,5 +178,47 @@ class OutingStatsCalculatorTest {
         assertNull(a1.get("rate"));
         assertEquals(Boolean.FALSE, a1.get("active"));
         assertEquals(0.0227, ((Number) a2.get("rate")).doubleValue(), 1e-6); // 1/44
+    }
+
+    @Test
+    @DisplayName("周末/节假日修正不计入分子：分子与分母使用同一套工作日集合")
+    void nonWorkdayFixesExcludedFromNumerator() {
+        // 2026-12-05 周六不在 WORKDAYS 中；2026-12-07 周一在 WORKDAYS 中
+        Set<LocalDate> workdays = new HashSet<>(WORKDAYS);
+        workdays.remove(LocalDate.of(2026, 12, 7)); // 模拟 12-07 为法定节假日
+        List<OutingStatsCalculator.FixRow> rows = List.of(
+            row("A1", "2026-12-05", 1, "外出", "周末办事"),
+            row("A1", "2026-12-07", 1, "外出", "节假日办事"),
+            row("A1", "2026-12-07", 2, "出差", "节假日出差"),
+            row("A1", "2026-12-08", 1, "外出", "工作日办事"));
+        Map<String, Object> r = OutingStatsCalculator.compute(rows,
+            map("A1", "张三"), map("A1", "税务局"),
+            headcount("税务局", "10"), Set.of("A1"),
+            workdays, 2, START, END, OutingStatsService.DEFAULT_TYPES, null, 3, true);
+
+        assertEquals(1, ov(r).get("outingSlots"), "分子只保留工作日 12-08 的 1 个时段");
+        assertEquals(1, ((Map<?, ?>) ov(r).get("typeCounts")).size());
+        assertEquals(1, ((Map<?, ?>) ov(r).get("typeCounts")).get("外出"));
+        assertEquals(workdays.size(), ov(r).get("workdays"));
+        assertEquals(1, persons(r).size());
+        assertEquals(1, persons(r).get(0).get("outingSlots"));
+        assertEquals(1, ((List<?>) r.get("trend")).size(), "趋势也不应出现非工作日修正");
+        assertEquals("2026-12-08", ((Map<?, ?>) ((List<?>) r.get("trend")).get(0)).get("date"));
+        assertEquals(0.0238, ((Number) ((Map<?, ?>) persons(r).get(0)).get("rate")).doubleValue(), 1e-6);
+    }
+
+    @Test
+    @DisplayName("同人同日同 slot 多条不同 fixType：putIfAbsent 保留输入最早一条（配合 SQL id 升序）")
+    void firstRowWinsForDuplicateSlot() {
+        List<OutingStatsCalculator.FixRow> rows = List.of(
+            row("A1", "2026-12-02", 1, "外出", "最早写入-外出"),
+            row("A1", "2026-12-02", 1, "开会", "后写入-开会"),
+            row("A1", "2026-12-02", 2, "出差", "下午出差"));
+        Map<String, Object> r = compute(rows, OutingStatsService.DEFAULT_TYPES, true, null, 3);
+        assertEquals(2, ov(r).get("outingSlots"));
+        Map<?, ?> tc = (Map<?, ?>) ov(r).get("typeCounts");
+        assertEquals(1, tc.get("外出"));
+        assertEquals(1, tc.get("出差"));
+        assertFalse(tc.containsKey("开会"), "重复 slot 的后写入类型不应覆盖最早一条");
     }
 }

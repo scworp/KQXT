@@ -14,7 +14,8 @@ import java.util.stream.Collectors;
  *   <li>计数单位：<b>半天/时段</b>——同一人同一天上午、下午各算 1 次（按 {@code (attNumber, date, periodNo)} 去重），
  *       不按 att_status_fix 的统计点条数重复计数；</li>
  *   <li>频率分母：区间内应出勤工作日 × 每日时段数（个人）或 × 部门在职人数（部门），
- *      排除休息日与法定节假日、纳入调休补班；</li>
+ *      排除休息日与法定节假日、纳入调休补班；分子（外出时段数）按同一套工作日集合过滤，
+ *      周末/节假日的核销修正不计入分子；</li>
  *   <li>「经常外出」：按月均折算时段数 ≥ 阈值（默认 3，可切换 2/3/5）；</li>
  *   <li>个人排行仅在 {@code canSeePersons=true} 时返回，由服务端按 {@code fix.mark.hide} 判定，
  *      避免绕过「修正痕隐藏」策略。</li>
@@ -81,10 +82,13 @@ public final class OutingStatsCalculator {
         Set<String> deptScope = departmentFilter == null || departmentFilter.isBlank()
             ? null : new HashSet<>(Arrays.asList(departmentFilter.split(",")));
 
-        // 1) 按 types 过滤 + 部门筛选，再按 (人, 日期, 半天/时段) 去重
+        // 1) 分子与分母取同一套工作日集合：先排除周末/节假日修正，再按 types 过滤 + 部门筛选，
+        //    最后按 (人, 日期, 半天/时段) 去重（保持输入顺序，putIfAbsent 使最早一条生效）
         Map<SlotKey, FixRow> slotMap = new LinkedHashMap<>();
         for (FixRow f : fixes) {
             if (f == null || f.attNumber() == null || f.date() == null) continue;
+            LocalDate date = LocalDate.parse(f.date());
+            if (workdays != null && !workdays.contains(date)) continue;
             if (types != null && !types.isEmpty() && !types.contains(f.fixType())) continue;
             String dept = normalizeDept(deptByAtt.get(f.attNumber()));
             if (deptScope != null && !deptScope.contains(dept)) continue;
@@ -244,6 +248,7 @@ public final class OutingStatsCalculator {
         meta.put("types", types == null ? List.of() : new ArrayList<>(types));
         meta.put("department", departmentFilter == null ? "" : departmentFilter);
         meta.put("rateBasis", "外出率与人均月均按在职人员口径：在职人员外出时段数 ÷（在职人数 × 应出勤工作日 × 每日时段数）；"
+            + "分子与分母使用同一套应出勤工作日集合（排除周末/节假日、纳入调休补班）；"
             + "外出时段数/人天/排行含历史离职人员记录");
 
         Map<String, Object> result = new LinkedHashMap<>();

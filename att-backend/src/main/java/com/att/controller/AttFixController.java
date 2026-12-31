@@ -967,12 +967,13 @@ public class AttFixController {
         if (endDate != null && !endDate.isBlank()) wrapper.le(AttStatusFix::getDate, endDate);
         wrapper.orderByDesc(AttStatusFix::getFixTime);
         List<AttStatusFix> rows = fixMapper.selectList(wrapper);
-        // 与「已修正」标签同口径：隐藏授权账号在记录页的手工修正明细，防止从核销页反推
+        // 与「已修正」标签、/api/fix/outingStats 汇总同口径：隐藏授权账号的手工修正痕迹，
+        // 以及超管经办的修正（含 ADMIN_EDIT），防止从核销明细下钻反推隐藏数据与汇总对不上
         boolean viewerCanSee = fixVisibility.canSeeHidden();
         Map<String, Boolean> hideCache = new HashMap<>();
-        rows.removeIf(f -> fixVisibility.shouldHideAuthorizedRecordFix(f, viewerCanSee, hideCache));
-        // 非超管查看已核销记录：经办人是超管账号时不给真实用户名（避免暴露超管账号），
-        // 统一显示「系统管理员」；超管本人看原始值。
+        rows.removeIf(f -> fixVisibility.shouldHide(f, viewerCanSee, hideCache));
+        // 兜底：超管经办的明细已在上面统一隐藏；此处仅防其它路径残留超管账号（避免暴露超管账号），
+        // 非超管统一显示「系统管理员」；超管本人看原始值。
         if (!com.att.common.Roles.isSuperAdmin(request)) {
             Map<String, Boolean> roleCache = new HashMap<>();
             for (AttStatusFix f : rows) {

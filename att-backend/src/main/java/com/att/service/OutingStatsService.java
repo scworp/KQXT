@@ -71,13 +71,16 @@ public class OutingStatsService {
             if (includeLeave) types.add("请假");
         }
 
-        // 1) 核销明细：按业务日期过滤，应用与 /api/fix/list 完全一致的隐藏规则
+        // 1) 核销明细：按业务日期过滤，应用与 /api/fix/list 完全一致的隐藏规则。
+        //    按 id 升序保证确定性顺序：OutingStatsCalculator 用 putIfAbsent 按
+        //    (人, 日期, 时段) 去重，同槽多条不同 fixType 时「最早写入的一条生效」稳定可复现。
         List<AttStatusFix> raw = fixMapper.selectList(
             new LambdaQueryWrapper<AttStatusFix>()
                 .ge(AttStatusFix::getDate, start.toString())
                 .le(AttStatusFix::getDate, end.toString())
                 .in(AttStatusFix::getFixType, types)
-                .ne(AttStatusFix::getOrigin, AttStatusFix.ORIGIN_EXCEPTION_HANDLE));
+                .ne(AttStatusFix::getOrigin, AttStatusFix.ORIGIN_EXCEPTION_HANDLE)
+                .orderByAsc(AttStatusFix::getId));
         Map<String, Boolean> hideCache = new HashMap<>();
         List<OutingStatsCalculator.FixRow> rows = new ArrayList<>();
         for (AttStatusFix f : raw) {

@@ -637,6 +637,19 @@ def group_fix_outing_stats(admin, viewer):
     check("非超管不可见超管经办外出（继承隐藏口径）",
           ((r.get("data") or {}).get("overview") or {}).get("outingSlots") == 2, r.get("data"))
 
+    # 缺陷1回归：核销明细与看板汇总对超管经办 ADMIN_EDIT 同口径隐藏
+    exec_sql("INSERT INTO att_status_fix(att_number,date,period,period_no,kind,fix_type,fix_user,remark,origin) "
+             "VALUES('RGOS1','2026-10-22','1_OUT',1,'OUT','外出','admin','超管直接编辑','ADMIN_EDIT')")
+    st, r = api("/api/fix/list?startDate=2026-10-22&endDate=2026-10-22", token=viewer)
+    list_rows = [x for x in (r.get("data") or []) if x.get("attNumber") == "RGOS1"]
+    check("核销明细对非超管隐藏超管经办 ADMIN_EDIT（与看板汇总同口径）",
+          st == 200 and not list_rows, list_rows)
+    st, r = api("/api/fix/list?startDate=2026-10-22&endDate=2026-10-22", token=admin)
+    list_rows_admin = [x for x in (r.get("data") or []) if x.get("attNumber") == "RGOS1"
+                       and x.get("origin") == "ADMIN_EDIT"]
+    check("超管本人核销明细可见超管经办 ADMIN_EDIT",
+          st == 200 and len(list_rows_admin) == 1, list_rows_admin)
+
     # 部门筛选：总览在职基数与外出率分母同步收窄
     st_all, r_all = api(base, token=admin)
     all_active = ((r_all.get("data") or {}).get("overview") or {}).get("activeHeadcount") or 0
@@ -661,6 +674,18 @@ def group_fix_outing_stats(admin, viewer):
           bool(ds2) and ds2[0].get("outingSlots") == 2 and ds2[0].get("rate") == 0
           and bool(ps2) and ps2[0].get("rate") is None,
           {"dept": ds2[:1], "person": ps2[:1]})
+
+    # 缺陷2回归：分子与分母使用同一套工作日集合，周末修正不计入分子
+    weekend = next((d for d in ("2026-10-24", "2026-10-31")
+                    if not any(h.get("type") == "WORK"
+                               for h in qall("SELECT type FROM att_holiday WHERE date=?", (d,)))), None)
+    if weekend:
+        exec_sql("INSERT INTO att_status_fix(att_number,date,period,period_no,kind,fix_type,fix_user,remark,origin) "
+                 "VALUES('RGOS1',?,'1_IN',1,'IN','外出','manager','周末办事','BATCH_IMPORT')", (weekend,))
+        st, r = api("/api/fix/outingStats?startDate=2026-10-20&endDate=2026-10-31", token=admin)
+        ps3 = [x for x in ((r.get("data") or {}).get("persons") or []) if x.get("attNumber") == "RGOS1"]
+        check("周末修正不计入外出频率分子（与分母同工作日口径）",
+              st == 200 and len(ps3) == 1 and ps3[0].get("outingSlots") == 3, ps3)
 
     # 清理
     exec_sql("DELETE FROM att_status_fix WHERE att_number='RGOS1'")

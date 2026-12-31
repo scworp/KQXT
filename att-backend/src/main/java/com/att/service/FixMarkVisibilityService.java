@@ -94,7 +94,8 @@ public class FixMarkVisibilityService {
 
     /**
      * 仅判定「授权账号的记录页手工修正隐藏」这一条，不包含超管经办隐藏。
-     * 供 {@code /api/fix/list} 使用：该接口原有「超管经办人显示系统管理员」行为保持不变。
+     * 用于单独核验按账号授权口径；核销明细 {@code /api/fix/list} 与看板汇总统一使用
+     * {@link #shouldHide(AttStatusFix, boolean, Map)}，以保证明细与汇总完全同口径。
      */
     public boolean shouldHideAuthorizedRecordFix(AttStatusFix fix, boolean viewerCanSee,
                                                  Map<String, Boolean> userCache) {
