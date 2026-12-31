@@ -375,6 +375,8 @@ public class DbInitConfig {
                 jdbc.update("INSERT OR IGNORE INTO att_config(k, v) VALUES('device.pull.auto_enabled', '1')");
                 // 手工修正痕迹隐藏总开关（默认开；应急置 0 立即恢复全部「已修正」标记）
                 jdbc.update("INSERT OR IGNORE INTO att_config(k, v) VALUES('fix.hide.enabled', '1')");
+                // 打卡时刻按需查看开关（默认关：非超管的批量接口与导出恒定不含精确打卡时刻，开启后方可逐条查看）
+                jdbc.update("INSERT OR IGNORE INTO att_config(k, v) VALUES('record.punch.time.visible', '0')");
             } catch (Exception e) {
                 log.warn("外部考勤镜像保留策略初始化失败: {}", e.getMessage());
             }

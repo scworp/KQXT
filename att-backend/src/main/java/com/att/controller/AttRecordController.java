@@ -594,13 +594,69 @@ public class AttRecordController {
         return Result.ok(r);
     }
 
+    /** 操作审计动作码：按需查看单条记录的精确打卡时刻（每次查看留痕，可追溯到人） */
+    public static final String ACTION_TIME_VIEW = "RECORD_TIME_VIEW";
+
+    /**
+     * 精确打卡时刻「单点按需查看」——非超管查看打卡时刻的唯一入口。
+     * <p>
+     * 批量接口（记录列表 / 按天视图 / 日汇总 / 导出）对非超管恒定为 null，本接口是唯一的口子：
+     * <ol>
+     *   <li>开关 {@code record.punch.time.visible} 关闭时，考勤管理员也被拒绝（403）；</li>
+     *   <li>只有 ADMIN 与 MANAGER 可用；VIEWER、EMPLOYEE 一律 403（与开关无关）；</li>
+     *   <li>只回该条记录的时刻与最小定位字段，不带原状态/设备号/来源/比对方式等内部字段；</li>
+     *   <li>每次成功查看写操作审计（RECORD_TIME_VIEW），detail 只记考勤号/日期/记录 id，
+     *       不把时刻本身写进审计（审计可见面比记录页更大，写进去等于绕开开关）。</li>
+     * </ol>
+     * 记录不存在（已被删除/在回收站）返回 404，避免用不存在的 id 探测。
+     */
+    @GetMapping("/punchTime")
+    @com.att.common.RequirePerm(com.att.common.Perms.RECORD_VIEW)
+    public Result<Map<String, Object>> punchTime(@RequestParam Long id,
+                                                 jakarta.servlet.http.HttpServletRequest request) {
+        if (id == null || id <= 0) return Result.fail(400, "缺少记录标识");
+        // 角色以拦截器写入 request 的数据库快照为准（非 Token 内的旧角色）
+        Object roleAttr = request == null ? null : request.getAttribute("role");
+        String role = roleAttr == null ? null : String.valueOf(roleAttr);
+        boolean superAdmin = com.att.common.Roles.isSuperAdmin(role);
+        if (!superAdmin) {
+            if (!com.att.common.Roles.MANAGER.equals(role)) {
+                // VIEWER / EMPLOYEE：恒定拒绝，开关开了也不放行
+                return Result.fail(403, "无权查看打卡时刻");
+            }
+            if (configService == null || !configService.punchTimeVisible()) {
+                return Result.fail(403, "打卡时刻查看功能未开启，请联系系统管理员");
+            }
+        }
+        AttRecord rec = recordService.getById(id);
+        if (rec == null || rec.getPunchTime() == null) {
+            return Result.fail(404, "记录不存在或已删除");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", rec.getId());
+        // 只给日期（不含时刻）用于前端核对，与列表页既有的 day 字段口径一致
+        data.put("day", rec.getPunchTime().toLocalDate().toString());
+        data.put("punchType", rec.getPunchType());
+        data.put("punchTime", rec.getPunchTime());
+        // 审计留痕：考勤号 + 日期 + 记录 id（不写时刻本身）
+        opLog.log(request, ACTION_TIME_VIEW, rec.getAttNumber() == null ? "-" : rec.getAttNumber(),
+            "查看打卡时刻 记录ID:" + rec.getId() + " 日期:" + rec.getPunchTime().toLocalDate());
+        return Result.ok(data);
+    }
+
     @GetMapping("/byDate")
     @com.att.common.RequirePerm(com.att.common.Perms.RECORD_VIEW)
     public Result<List<AttRecord>> byDate(@RequestParam String date, jakarta.servlet.http.HttpServletRequest request) {
         List<AttRecord> list = recordService.listByDate(date);
         // 数据来源对所有角色可见（视同出勤需可辨识）；设备原始状态与导入批次属内部技术字段，仅超管可见（数据分级，非功能开关）
         if (!com.att.common.Roles.isSuperAdmin(request)) {
-            list.forEach(r -> { r.setRawStatus(null); r.setImportBatch(null); });
+            list.forEach(r -> {
+                r.setRawStatus(null);
+                r.setImportBatch(null);
+                // 精确打卡时刻同样仅超管可见（与列表/按天/日汇总/导出同一口径）：
+                // 此接口曾无差别下发 punchTime，非超管 F12 即可拿到，属既有防御缺口，一并封堵。
+                r.setPunchTime(null);
+            });
         }
         return Result.ok(list);
     }

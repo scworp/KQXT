@@ -1475,6 +1475,148 @@ def group_record_time(admin, viewer, manager):
             api(f"/api/person/{pid}", "DELETE", token=admin)
 
 
+def group_punch_time_switch(admin, manager, viewer):
+    """[M1b] 打卡时刻按需查看开关（att_config 键 record.punch.time.visible，默认关闭）。
+
+    口径（用户拍板）：
+      * 批量接口（记录列表 / 按天视图 / 统计点 / 导出）对非超管恒定不下发精确时刻，不随开关放开；
+      * 开关只放开「考勤管理员（MANAGER）逐条点击查看单条时刻」，VIEWER 与 EMPLOYEE 恒定被拒；
+      * 每次查看写操作审计 RECORD_TIME_VIEW，且审计不记时刻本身；
+      * /api/record/byDate 非超管 punchTime 必须为 null（既有防御缺口封堵）。
+    本组结尾（含异常）无条件把开关恢复为关闭，避免污染其它分组。
+    """
+    print("\n[M1b] 打卡时刻按需查看开关（superadmin 可控）")
+    check("考勤管理员可登录（供后续断言）", manager is not None)
+    date = "2026-12-09"
+    att = "PT" + str(int(time.time()))[-6:]
+    pid = None
+    try:
+        initial = q1("SELECT v FROM att_config WHERE k='record.punch.time.visible'")
+        check("开关初始为关闭（默认种子 0）", initial == "0", initial)
+        if initial != "0":
+            api("/api/config/system", "PUT", {"systemName": "考勤系统", "punchTimeVisible": "false"},
+                token=admin)
+
+        st, r = api("/api/person", "POST",
+                    {"name": "时刻查看回归", "attNumber": att, "department": "测试部"}, token=admin)
+        check("创建时刻查看测试人员", r.get("code") == 200, r)
+        pid = q1("SELECT id FROM att_person WHERE att_number=?", (att,))
+        exec_sql("INSERT INTO att_record(person_id,person_name,att_number,department,punch_time,punch_type,source) "
+                 "VALUES (?,?,?,?,?,'MORNING_IN','DEVICE')",
+                 (pid, "时刻查看回归", att, "测试部", f"{date} 09:30:00"))
+        rid = q1("SELECT id FROM att_record WHERE att_number=? AND punch_time=?", (att, f"{date} 09:30:00"))
+        check("测试打卡记录已入库", rid is not None, rid)
+
+        # ---- 默认关闭：MANAGER 列表/按天/单点都拿不到时刻 ----
+        st, r = api(f"/api/record/page?attNumber={att}&startDate={date}&endDate={date}&size=20", token=manager)
+        recs = (r.get("data") or {}).get("records") or []
+        check("默认关：MANAGER 逐条列表不下发 punchTime",
+              bool(recs) and all(x.get("punchTime") is None for x in recs), recs[:1])
+        st, r = api(f"/api/record/page?attNumber={att}&startDate={date}&endDate={date}&size=20&groupByDay=true",
+                    token=manager)
+        grecs = (r.get("data") or {}).get("records") or []
+        gtimes = [p.get("time") for x in grecs for p in (x.get("punches") or [])]
+        check("默认关：MANAGER 按天视图每条打卡不下发时刻",
+              bool(gtimes) and all(t is None for t in gtimes), gtimes)
+        gpts = [p.get("punchTime") for x in grecs for p in (x.get("points") or [])]
+        check("默认关：MANAGER 统计点不含时刻", all(t is None for t in gpts), gpts)
+
+        st, r = api(f"/api/record/punchTime?id={rid}", token=manager)
+        check("默认关：MANAGER 单点查看被拒(403)",
+              st == 403 or r.get("code") == 403, f"status={st} code={r.get('code')}")
+
+        # ---- 既有防御缺口封堵：/api/record/byDate 非超管 punchTime 必须为空 ----
+        st, r = api(f"/api/record/byDate?date={date}", token=viewer)
+        rows = [x for x in (r.get("data") or []) if x.get("attNumber") == att]
+        check("byDate 非超管 punchTime 为 null",
+              bool(rows) and all(x.get("punchTime") is None for x in rows), rows[:1])
+        st, r = api(f"/api/record/byDate?date={date}", token=admin)
+        arows = [x for x in (r.get("data") or []) if x.get("attNumber") == att]
+        check("byDate 超管仍可见 punchTime",
+              bool(arows) and all(x.get("punchTime") for x in arows), arows[:1])
+
+        # ---- 开启开关：仅 ADMIN 可改，审计记旧值→新值 ----
+        st, r = api("/api/config/system", "PUT", {"systemName": "考勤系统", "punchTimeVisible": "true"},
+                    token=admin)
+        check("ADMIN 开启打卡时刻开关",
+              st == 200 and r.get("code") == 200
+              and (r.get("data") or {}).get("punchTimeVisible") is True, r)
+        check("开关落库为 1",
+              q1("SELECT v FROM att_config WHERE k='record.punch.time.visible'") == "1",
+              q1("SELECT v FROM att_config WHERE k='record.punch.time.visible'"))
+        st, r = api("/api/config/system", "PUT", {"systemName": "考勤系统", "punchTimeVisible": "true"},
+                    token=manager)
+        check("MANAGER 改开关被拒(403)", st == 403 or r.get("code") == 403,
+              f"status={st} code={r.get('code')}")
+        st, r = api("/api/config/system", token=admin)
+        check("GET /api/config/system 透出 punchTimeVisible",
+              (r.get("data") or {}).get("punchTimeVisible") is True, r)
+        st, r = api("/api/oplog/page?action=SYSTEM_CONFIG&size=10", token=admin)
+        switch_logs = (r.get("data") or {}).get("records") or []
+        check("开关审计记「旧值→新值」",
+              any("打卡时刻按需查看:关→开" in str(x.get("detail") or "") for x in switch_logs),
+              switch_logs[:2])
+
+        # ---- 开启后：MANAGER 单点可拿到该条时刻，VIEWER 仍被拒 ----
+        st, r = api(f"/api/record/punchTime?id={rid}", token=manager)
+        d = r.get("data") or {}
+        check("开启后 MANAGER 单点拿到该条时刻",
+              r.get("code") == 200 and "09:30:00" in str(d.get("punchTime")), r)
+        check("单点接口只回时刻与最小定位字段",
+              set(d.keys()) <= {"id", "day", "punchType", "punchTime"}, sorted(d.keys()))
+        st, r = api(f"/api/record/punchTime?id={rid}", token=viewer)
+        check("VIEWER 单点恒定被拒(403)（开关开启也不放行）",
+              st == 403 or r.get("code") == 403, f"status={st} code={r.get('code')}")
+        st, r = api("/api/record/punchTime?id=99999999", token=manager)
+        check("不存在的记录单点返回 404", r.get("code") == 404 or st == 404,
+              f"status={st} code={r.get('code')}")
+
+        st, r = api("/api/oplog/page?action=RECORD_TIME_VIEW&size=10", token=admin)
+        view_logs = (r.get("data") or {}).get("records") or []
+        check("单点查看留痕 RECORD_TIME_VIEW",
+              any(str(x.get("target") or "") == att for x in view_logs), view_logs[:2])
+        check("查看审计不记时刻本身（防绕开开关）",
+              all("09:30" not in str(x.get("detail") or "") for x in view_logs), view_logs[:2])
+
+        # ---- 开关不放开批量：开启后列表 / 按天 / 导出仍无时刻 ----
+        st, r = api(f"/api/record/page?attNumber={att}&startDate={date}&endDate={date}&size=20", token=manager)
+        recs = (r.get("data") or {}).get("records") or []
+        check("开启后 MANAGER 逐条列表仍不下发 punchTime",
+              bool(recs) and all(x.get("punchTime") is None for x in recs), recs[:1])
+        st, r = api(f"/api/record/page?attNumber={att}&startDate={date}&endDate={date}&size=20&groupByDay=true",
+                    token=manager)
+        grecs = (r.get("data") or {}).get("records") or []
+        gtimes = [p.get("time") for x in grecs for p in (x.get("punches") or [])]
+        check("开启后 MANAGER 按天视图仍不下发时刻",
+              bool(gtimes) and all(t is None for t in gtimes), gtimes)
+
+        st, body = api(f"/api/export/record?attNumber={att}", token=manager, raw=True)
+        mtext = " ".join(xlsx_text(body))
+        check("开启后 MANAGER 导出仍不含精确时刻",
+              st == 200 and body[:2] == b"PK" and "09:30" not in mtext, mtext[:200])
+        st, body = api(f"/api/export/record?attNumber={att}", token=admin, raw=True)
+        atext = " ".join(xlsx_text(body))
+        check("导出时刻仍仅超管可见（ADMIN 导出含时刻）", "09:30" in atext, atext[:200])
+
+        # ---- 关闭后立即失效（实时读库，无进程内缓存） ----
+        st, r = api("/api/config/system", "PUT", {"systemName": "考勤系统", "punchTimeVisible": "false"},
+                    token=admin)
+        check("ADMIN 关闭开关",
+              r.get("code") == 200 and (r.get("data") or {}).get("punchTimeVisible") is False, r)
+        st, r = api(f"/api/record/punchTime?id={rid}", token=manager)
+        check("关闭后 MANAGER 单点立即被拒(403)",
+              st == 403 or r.get("code") == 403, f"status={st} code={r.get('code')}")
+    finally:
+        api("/api/config/system", "PUT", {"systemName": "考勤系统", "punchTimeVisible": "false"},
+            token=admin)
+        exec_sql("DELETE FROM att_record WHERE att_number=?", (att,))
+        if pid:
+            api(f"/api/person/{pid}", "DELETE", token=admin)
+        check("本组结束开关已恢复为关闭",
+              q1("SELECT v FROM att_config WHERE k='record.punch.time.visible'") == "0",
+              q1("SELECT v FROM att_config WHERE k='record.punch.time.visible'"))
+
+
 def group_rule_smart(admin, manager):
     print("\n[M2] 规则智能化：多值范围 / 覆盖统计 / 影响面 / 生效日期 / 删除保护")
     import datetime
@@ -4187,6 +4329,7 @@ def main():
         group_whitelist_punch(admin)
         group_sysconfig_devices(admin, login("manager", MANAGER_PWD))
         group_record_time(admin, viewer, login("manager", MANAGER_PWD))
+        group_punch_time_switch(admin, login("manager", MANAGER_PWD), viewer)
         group_rule_smart(admin, login("manager", MANAGER_PWD))
         group_person_admin(admin, viewer, login("manager", MANAGER_PWD))
         group_orphan_archive(admin)

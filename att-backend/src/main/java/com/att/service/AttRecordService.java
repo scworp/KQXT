@@ -1272,7 +1272,10 @@ public class AttRecordService {
         row.put("absent", true);
 
         Map<String, Object> day = statusService.computePersonDay(num, name, dept, d, Collections.emptyList());
-        row.put("points", day.get("points"));
+        // 隐私口径与 buildRow 完全一致：统计点里的精确打卡时刻仅超管可见，非超管返回前裁剪。
+        // 补行此前直接下发原始 points，会从 F12 漏出时刻（与 buildRow 掩码不一致）。
+        row.put("points", com.att.common.Roles.isSuperAdmin(role)
+            ? day.get("points") : com.att.service.AttStatusService.maskPoints(day.get("points")));
         row.put("morningStatus", day.get("morningStatus"));
         row.put("afternoonStatus", day.get("afternoonStatus"));
         row.put("lateCount", day.get("lateCount"));

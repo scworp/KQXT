@@ -353,7 +353,10 @@ INSERT OR IGNORE INTO att_config (k, v) VALUES
 ('zk.sync.last_result', ''),
 ('zk.sync.retention_days', '180'),
 -- 操作审计日志保留天数（每日 03:40 清理更早记录；0=不清理）
-('log.oplog.retention_days', '730');
+('log.oplog.retention_days', '730'),
+-- 打卡时刻按需查看开关（默认关闭）：开启后考勤管理员可在考勤记录页逐条点击查看单条精确时刻；
+-- 批量接口与导出对非超管恒定不含精确时刻，不随本开关放开
+('record.punch.time.visible', '0');
 
 -- 13. 部门表（部门统一管理：导入/抓取的部门数据以本表与人员档案为准）
 -- 支持一级/二级两层：parent_id 为空=一级部门；指向一级部门 id=二级部门（不允许三级）。

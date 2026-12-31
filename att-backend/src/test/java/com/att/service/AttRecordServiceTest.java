@@ -840,4 +840,105 @@ class AttRecordServiceTest {
         // 绝不按 id/人天整片删：设备实时打卡、其他批次与人工修正会一起消失
         verify(recordMapper, never()).deleteByIds(any());
     }
+
+    // ===================== 打卡时刻隐私口径（按天补行掩码） =====================
+
+    @Test
+    @DisplayName("按天视图全天无卡补行：统计点精确时刻对非超管同样裁剪（此前漏裁剪会从 F12 漏出）")
+    void absentRowPointsMaskedForNonAdmin() {
+        java.util.Map<String, Object> grp = new java.util.LinkedHashMap<>();
+        grp.put("attNumber", ATT);
+        grp.put("personName", person.getName());
+        grp.put("department", person.getDepartment());
+        grp.put("day", DAY.toString());
+        grp.put("absent", 1);
+        when(recordMapper.countPersonDayGroups(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            anyBoolean(), anyBoolean())).thenReturn(1L);
+        when(recordMapper.selectPersonDayGroups(any(), any(), any(), any(), any(), any(), any(),
+            any(int.class), any(int.class), any(), any(), anyBoolean(), anyBoolean()))
+            .thenReturn(List.of(grp));
+        when(recordMapper.selectByPersonsAndRange(any(), any(), any())).thenReturn(Collections.emptyList());
+        when(personService.mapByAttNumbers(any())).thenReturn(java.util.Map.of(ATT, person));
+
+        java.util.Map<String, Object> pt = new java.util.LinkedHashMap<>();
+        pt.put("periodNo", 1);
+        pt.put("kind", "IN");
+        pt.put("status", "MISSING");
+        pt.put("punchTime", DAY + " 08:30:00");
+        java.util.Map<String, Object> day = new java.util.LinkedHashMap<>();
+        day.put("points", new java.util.ArrayList<>(List.of(pt)));
+        when(statusService.computePersonDay(any(), any(), any(), any(), any())).thenReturn(day);
+
+        // 非超管：补行的每条统计点都不得含精确打卡时刻（与 buildRow 掩码口径一致）
+        var managerPage = service.pageWithStatusByDay(1, 20, null, null, null, null,
+            DAY.toString(), DAY.toString(), "MANAGER");
+        @SuppressWarnings("unchecked")
+        List<java.util.Map<String, Object>> masked =
+            (List<java.util.Map<String, Object>>) managerPage.getRecords().get(0).get("points");
+        assertEquals(1, masked.size());
+        assertNull(masked.get(0).get("punchTime"), "非超管补行统计点不得含精确打卡时刻");
+        assertEquals("MISSING", masked.get(0).get("status"), "只裁剪时刻，判定结论保持原样");
+
+        // 超管：照旧可见精确时刻（掩码是拷贝，不得改动原始统计点）
+        var adminPage = service.pageWithStatusByDay(1, 20, null, null, null, null,
+            DAY.toString(), DAY.toString(), "ADMIN");
+        @SuppressWarnings("unchecked")
+        List<java.util.Map<String, Object>> raw =
+            (List<java.util.Map<String, Object>>) adminPage.getRecords().get(0).get("points");
+        assertEquals(DAY + " 08:30:00", raw.get(0).get("punchTime"));
+    }
+
+    @Test
+    @DisplayName("批量视图对非超管恒定裁剪时刻（与服务端开关无关：开关只管单点按需查看）")
+    void batchViewsAlwaysMaskForNonAdmin() {
+        AttRecord r = existing(1L, at(8, 30), "MORNING_IN");
+        java.util.Map<String, Object> pt = new java.util.LinkedHashMap<>();
+        pt.put("periodNo", 1);
+        pt.put("kind", "IN");
+        pt.put("status", "NORMAL");
+        pt.put("punchTime", at(8, 30));
+        java.util.Map<String, Object> day = new java.util.LinkedHashMap<>();
+        day.put("points", new java.util.ArrayList<>(List.of(pt)));
+
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<AttRecord> page =
+            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20);
+        page.setRecords(List.of(r));
+        org.mockito.Mockito.doReturn(page).when(recordMapper).selectPage(any(), any());
+        when(recordMapper.selectByPersonsAndRange(any(), any(), any())).thenReturn(List.of(r));
+        when(personService.mapByAttNumbers(any())).thenReturn(java.util.Map.of(ATT, person));
+        when(statusService.computePersonDay(any(), any(), any(), any(), any())).thenReturn(day);
+
+        // 逐条视图 + 按天视图：MANAGER / VIEWER / EMPLOYEE 一律拿不到 punchTime
+        for (String role : new String[]{"MANAGER", "VIEWER", "EMPLOYEE"}) {
+            var rows = service.pageWithStatus(1, 20, null, null, null, null,
+                DAY.toString(), DAY.toString(), role);
+            assertNull(rows.getRecords().get(0).get("punchTime"), role + " 逐条视图不得含精确时刻");
+            @SuppressWarnings("unchecked")
+            List<java.util.Map<String, Object>> pts =
+                (List<java.util.Map<String, Object>>) rows.getRecords().get(0).get("points");
+            assertNull(pts.get(0).get("punchTime"), role + " 统计点不得含精确时刻");
+
+            java.util.Map<String, Object> grp = new java.util.LinkedHashMap<>();
+            grp.put("attNumber", ATT);
+            grp.put("personName", person.getName());
+            grp.put("department", person.getDepartment());
+            grp.put("day", DAY.toString());
+            when(recordMapper.countPersonDayGroups(any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), anyBoolean(), anyBoolean())).thenReturn(1L);
+            when(recordMapper.selectPersonDayGroups(any(), any(), any(), any(), any(), any(), any(),
+                any(int.class), any(int.class), any(), any(), anyBoolean(), anyBoolean()))
+                .thenReturn(List.of(grp));
+            var dayRows = service.pageWithStatusByDay(1, 20, null, null, null, null,
+                DAY.toString(), DAY.toString(), role);
+            @SuppressWarnings("unchecked")
+            List<java.util.Map<String, Object>> punches =
+                (List<java.util.Map<String, Object>>) dayRows.getRecords().get(0).get("punches");
+            assertNull(punches.get(0).get("time"), role + " 按天视图每条打卡不得含精确时刻");
+        }
+
+        // 超管照旧全量
+        var admin = service.pageWithStatus(1, 20, null, null, null, null,
+            DAY.toString(), DAY.toString(), "ADMIN");
+        assertNotNull(admin.getRecords().get(0).get("punchTime"), "超管逐条视图可见精确时刻");
+    }
 }

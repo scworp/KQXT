@@ -136,6 +136,11 @@
       <span style="color:#909399;font-size:12px">勾选仅对当前页有效；删除的记录先进入回收站（30 天内可恢复）</span>
     </div>
 
+    <!-- 打卡时刻默认不显示：逐条点击按需查看，逐条留痕 -->
+    <div v-if="canPeekTime" class="peek-hint">
+      打卡时刻默认不显示，可点「查看」逐条获取；个人打卡时刻，请勿外传（每次查看都会记入操作审计）。
+    </div>
+
     <el-table :data="tableData" border stripe :size="tableSize" v-loading="loading" @selection-change="onSelectionChange">
       <el-table-column v-if="hasPerm('record.delete')" type="selection" width="42" :selectable="(row) => !row.absent" />
       <el-table-column prop="personName" label="姓名" width="120" fixed>
@@ -186,6 +191,30 @@
               title="点击修改打卡时间或设为缺卡"
               @click="openPunchEdit(row.personName, row.attNumber, { id: row.id, time: row.punchTime, punchType: row.punchType })">{{ fmtDateTime(row.punchTime) }}</span>
             <template v-else>{{ fmtDateTime(row.punchTime) }}</template>
+          </template>
+        </template>
+      </el-table-column>
+      <!-- 打卡时刻按需查看（仅考勤管理员且系统管理员已开启开关）：默认不显示精确时刻，
+           点「查看」才按记录逐条调用单点接口取这一条的时刻，服务端二次校验开关与角色并写操作审计 -->
+      <el-table-column v-if="canPeekTime" label="打卡时刻" :width="query.groupByDay ? 175 : 150">
+        <template #default="{row}">
+          <template v-if="query.groupByDay">
+            <div v-if="row.absent" style="color:#c0c4cc">-</div>
+            <template v-else>
+              <div v-for="p in row.punches || []" :key="p.id" class="punch-line">
+                <span v-if="revealedTimes[p.id]" class="peek-time">{{ fmtHM2(revealedTimes[p.id]) }}</span>
+                <el-button v-else link type="primary" size="small" :loading="!!peekBusy[p.id]"
+                  @click="peekPunchTime(p.id)">查看</el-button>
+                <span :style="punchStyle(p.punchType)">{{ punchTypeText(p.punchType) }}</span>
+              </div>
+              <div v-if="!row.punches || !row.punches.length" style="color:#c0c4cc">-</div>
+            </template>
+          </template>
+          <template v-else>
+            <span v-if="revealedTimes[row.id]" class="peek-time">{{ fmtDateTime(revealedTimes[row.id]) }}</span>
+            <el-button v-else-if="row.id" link type="primary" size="small" :loading="!!peekBusy[row.id]"
+              @click="peekPunchTime(row.id)">查看</el-button>
+            <span v-else style="color:#c0c4cc">-</span>
           </template>
         </template>
       </el-table-column>
@@ -669,9 +698,35 @@ const weekdayText = (d) => {
 const canFix = hasPerm('exception.fix')
 // 设备技术字段四列（设备原始状态/机器号/比对方式/来源）：仅超级管理员可见
 // 2026-12-10 用户拍板，其他权限一律不展示；属数据分级（内部技术字段）而非功能开关，故按角色判定
-const isSuper = ((JSON.parse(localStorage.getItem('att_user') || '{}').role) || '') === 'ADMIN'
+const attUserInfo = (() => {
+  try { return JSON.parse(localStorage.getItem('att_user') || '{}') || {} } catch (e) { return {} }
+})()
+const isSuper = (attUserInfo.role || '') === 'ADMIN'
+// 打卡时刻「按需查看」入口：仅考勤管理员（MANAGER）且系统管理员已在系统设置中开启开关时显示。
+// 批量接口对非超管恒定不下发时刻，点「查看」才走单点接口取当条时刻（服务端二次校验开关+角色并留痕）。
+const canPeekTime = attUserInfo.role === 'MANAGER' && attUserInfo.punchTimeVisible === true
 // 改打卡时间：独立权限点 record.time.edit，默认仅超管持有
 const canEditTime = hasPerm('record.time.edit')
+
+// ===== 打卡时刻按需查看（仅 MANAGER + 开关已开启）：一次只取一条，结果只留在当前页面内存 =====
+// 列表/按天等批量接口对非超管恒定为 null；这里点「查看」才走单点接口向服务端取当条时刻（服务端二次校验开关+角色并留痕）
+const revealedTimes = reactive({})
+const peekBusy = reactive({})
+const peekPunchTime = async (id) => {
+  if (!id) { ElMessage.warning('缺少记录标识，请刷新后重试'); return }
+  peekBusy[id] = true
+  try {
+    const r = await api.record.punchTime(id)
+    const t = (r && r.punchTime) || ''
+    if (!t) { ElMessage.warning('该条记录没有可查看的打卡时刻'); return }
+    revealedTimes[id] = t
+  } finally { peekBusy[id] = false }
+}
+// 重新取数即清空已展开的时刻：翻页/换筛选后不复用旧值，避免与最新数据错位
+const clearRevealed = () => {
+  Object.keys(revealedTimes).forEach(k => { delete revealedTimes[k] })
+  Object.keys(peekBusy).forEach(k => { delete peekBusy[k] })
+}
 
 // 表格勾选（管理员批量删除用）
 const selectedRows = ref([])
@@ -978,6 +1033,7 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await api.record.page(query)
+    clearRevealed()
     tableData.value = res.records.map(r => {
       const pm = {}
       for (const p of (r.points || [])) pm[`${p.periodNo}_${p.kind}`] = p
@@ -1108,6 +1164,22 @@ onMounted(async () => {
 .punch-time-editable:hover {
   color: #1d4ed8;
   border-bottom: 1px solid #1d4ed8;
+}
+/* 打卡时刻按需查看：提示条 + 已展开的时刻（等宽数字便于逐位核对） */
+.peek-hint {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  background: #fdf6ec;
+  border: 1px solid #faecd8;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #8a6d3b;
+}
+.peek-time {
+  color: #303133;
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
 }
 
 /* ===== 顶部查询区（2026-12-24 布局整理）=====

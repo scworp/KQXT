@@ -33,6 +33,22 @@ public class AuthController {
     private final com.att.service.OpLogService opLog;
     private final com.att.service.PermService permService;
 
+    /**
+     * 可选注入：打卡时刻按需查看开关（record.punch.time.visible）。
+     * 单测手工构造时可能为 null，此时按「关闭」处理（默认值），不影响既有单测构造方式。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.att.service.AttConfigService configService;
+
+    /** 打卡时刻按需查看开关是否开启（默认关闭；读不到配置即视为关闭） */
+    private boolean punchTimeVisible() {
+        try {
+            return configService != null && configService.punchTimeVisible();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public AuthController(AttUserMapper userMapper, AttRoleMenuMapper roleMenuMapper, JwtUtil jwtUtil,
                           com.att.service.OpLogService opLog, com.att.service.PermService permService) {
         this.userMapper = userMapper;
@@ -101,6 +117,8 @@ public class AuthController {
         java.util.Set<String> perms = permService.effectiveOf(user);
         data.put("perms", new ArrayList<>(perms));
         data.put("menus", menusOfPerms(perms));
+        // 打卡时刻按需查看开关（与 /api/auth/info 同口径）：登录响应即带，避免首屏短暂缺字段
+        data.put("punchTimeVisible", punchTimeVisible());
         return Result.ok(data);
     }
 
@@ -162,6 +180,8 @@ public class AuthController {
         java.util.Set<String> perms = permService.effectiveOf(user);
         data.put("perms", new ArrayList<>(perms));
         data.put("menus", menusOfPerms(perms));
+        // 打卡时刻按需查看开关（默认关）：前端（Layout 会把本响应合并进 att_user）据此决定考勤管理员是否显示「查看」入口
+        data.put("punchTimeVisible", punchTimeVisible());
         return ResponseEntity.ok(Result.ok(data));
     }
 

@@ -191,6 +191,8 @@ export const api = {
   record: {
     page: (p) => http.get('/record/page', { params: p }),
     byDate: (date) => http.get('/record/byDate', { params: { date } }),
+    // 单点按需查看精确打卡时刻（须超管在系统设置中开启开关；仅考勤管理员可用，VIEWER/EMPLOYEE 一律被拒）
+    punchTime: (id) => http.get('/record/punchTime', { params: { id } }),
     dates: () => http.get('/record/dates'),
     syncNotice: () => http.get('/record/syncNotice'),
     webhook: (d) => http.post('/record/webhook', d),

@@ -41,16 +41,16 @@ cd /opt/kq
 #### 第 2 步：下载预构建一体包
 
 ```bash
-curl -L -o attendance.jar https://github.com/scworp/KQXT/releases/download/v2026.12.31/attendance.jar
+curl -L -o attendance.jar https://github.com/scworp/KQXT/releases/download/v2026.12.31.1/attendance.jar
 ```
 
 Windows PowerShell 可用：
 
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/scworp/KQXT/releases/download/v2026.12.31/attendance.jar" -OutFile "attendance.jar"
+Invoke-WebRequest -Uri "https://github.com/scworp/KQXT/releases/download/v2026.12.31.1/attendance.jar" -OutFile "attendance.jar"
 ```
 
-校验下载完整性（`v2026.12.31` 的 SHA-256 为 `ab68ceb1a6fee68234619c9134b05595b73c5ccc7227c216099aa2ff2d6a9e45`，其他版本见对应 Release 说明）：
+校验下载完整性（`v2026.12.31.1` 的 SHA-256 为 `64c83c40aa1dfab2a2b096979ffe0d0fc5d855615038091e823f2b2ab589831e`，其他版本见对应 Release 说明）：
 
 ```bash
 sha256sum attendance.jar          # Linux / macOS
@@ -297,13 +297,13 @@ cd att-frontend && npm install && npm run dev
 | 修改系统设置（名称等） | `system.config` | ✓ | — | — | — |
 | 手工修正痕迹对无权限查看者隐藏（按账号授权） | `fix.mark.hide` | ✓ | — | — | — |
 
-> `system.config` 还涵盖备份恢复、通知设置与外部考勤同步配置；`daily.handle`（日汇总异常处置）与 `exception.fix`（状态修正、补请假/外出）是两套不同功能，前者默认授予考勤管理员，后者仅超管。
+> `system.config` 还涵盖备份恢复、通知设置、外部考勤同步配置与「打卡时刻展示」开关（`record.punch.time.visible`，默认关闭）；`daily.handle`（日汇总异常处置）与 `exception.fix`（状态修正、补请假/外出）是两套不同功能，前者默认授予考勤管理员，后者仅超管。
 
 ### 超管专属规则（不体现在权限点里）
 
 1. **模板锁定**：`ADMIN` 固定拥有全部权限点，角色权限模板不能收回或调整超管权限；上表中 14 个仅超管勾选的功能点，其他角色默认没有，但可由超管按需通过账号级 GRANT 单独授权（`fix.mark.hide` 即按账号授权使用）。
 2. **账号层级保护**：只有超管能创建、编辑或删除 `ADMIN` 和 `MANAGER` 角色的账号；非超管不能把自己或其他账号提升为 `ADMIN` / `MANAGER`，也不能修改同级考勤管理员的角色。
-3. **数据分级与脱敏**：日汇总的精确打卡时刻、原始打卡中的设备原始状态与导入批次、审计日志中的白名单字样、未登记设备的地址探测、已核销记录中超管经办人真实姓名，均仅超管可见或可操作；手工修正痕迹的隐藏规则对超管经办独立生效。
+3. **数据分级与脱敏**：日汇总的精确打卡时刻、原始打卡中的设备原始状态与导入批次、审计日志中的白名单字样、未登记设备的地址探测、已核销记录中超管经办人真实姓名，均仅超管可见或可操作；手工修正痕迹的隐藏规则对超管经办独立生效。精确打卡时刻另受系统设置项 `record.punch.time.visible`（`att_config` 键，默认 `0` 关闭）控制，复用 `system.config` 权限点、不新增权限点：关闭时考勤管理员在记录页看不到每条打卡时刻、导出文件也不含时刻；开启后考勤管理员可在记录页逐条点击「查看」按需获取单条时刻（`GET /api/record/punchTime`，每次查看写操作审计 `RECORD_TIME_VIEW`），只读角色（VIEWER）与员工（EMPLOYEE）恒定不可查看（员工的「我的考勤」不受影响）。记录列表、按天视图、日汇总等批量接口与导出对非超管恒定不下发时刻，**不随该开关放开**。
 
 ---
 

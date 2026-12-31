@@ -42,6 +42,15 @@
                     显示在登录页与所有页面底部；留空保存即恢复默认（随系统名称与年份自动更新）
                   </div>
                 </el-form-item>
+                <el-form-item label="打卡时刻展示">
+                  <el-switch v-model="punchTimeVisible" active-text="开启" inactive-text="关闭" />
+                  <div style="color:#909399;font-size:12px;margin-top:6px;line-height:1.7">
+                    默认关闭：考勤管理员在「考勤记录」页看不到每条打卡的精确时刻，导出文件也不含时刻。
+                    开启后，考勤管理员可在记录页逐条点击「查看」按需获取单条打卡时刻（每次查看记入操作审计）；
+                    只读账号与员工账号恒定不可查看（员工本人的「我的考勤」不受影响）。
+                    批量接口与导出恒定不下发时刻，不随本开关放开。
+                  </div>
+                </el-form-item>
                 <el-form-item>
                   <el-button type="primary" :loading="saving" @click="save">保存</el-button>
                 </el-form-item>
@@ -334,6 +343,8 @@ const onLogoPicked = (e) => {
 // 版权初始值与是否为自定义：未改动且非自定义时保存回空串，保持「默认文案跟随系统名称/年份」
 const copyrightInitial = ref('')
 const copyrightCustom = ref(false)
+// 打卡时刻按需查看开关（默认关闭）：随「保存」一起提交，见后端 record.punch.time.visible
+const punchTimeVisible = ref(false)
 const fieldMap = ref('')
 const load = async () => {
   loading.value = true
@@ -344,6 +355,7 @@ const load = async () => {
     copyrightInitial.value = s.copyright || ''
     copyrightCustom.value = !!s.copyrightCustom
     logo.value = s.logo || ''
+    punchTimeVisible.value = !!s.punchTimeVisible
     fieldMap.value = (await api.config.getWebhookMap()).fieldMap || ''
   } catch (e) { /* 拦截器已提示 */ }
   finally { loading.value = false }
@@ -359,6 +371,8 @@ const save = async () => {
     const payload = { systemName: systemName.value.trim(), logo: logo.value.trim() }
     // 未改动时保留「默认/自定义」语义：默认态继续跟随系统名称自动生成
     payload.copyright = (cp === copyrightInitial.value && !copyrightCustom.value) ? '' : cp
+    // 打卡时刻按需查看开关：按字符串 true/false 提交（后端只认 true/false/1/0）
+    payload.punchTimeVisible = punchTimeVisible.value ? 'true' : 'false'
     const res = await api.config.saveSystem(payload)
     const savedName = (res && res.systemName) || systemName.value.trim()
     const savedCp = (res && res.copyright) || ''
@@ -368,6 +382,8 @@ const save = async () => {
     copyrightInitial.value = savedCp
     copyrightCustom.value = !!(res && res.copyrightCustom)
     logo.value = savedLogo
+    // 以后端返回值为准回填开关（避免前端状态与落库值不一致）
+    if (res && typeof res.punchTimeVisible === 'boolean') punchTimeVisible.value = res.punchTimeVisible
     localStorage.setItem('att_system_name', savedName)
     localStorage.setItem('att_copyright', savedCp)
     setCachedLogo(savedLogo)

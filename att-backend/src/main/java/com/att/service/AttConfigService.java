@@ -67,6 +67,14 @@ public class AttConfigService {
     /** 手工修正痕迹隐藏总开关：1=按 fix.mark.hide 授权隐藏，0=关闭（恢复全部显示），默认 1 */
     public static final String KEY_FIX_HIDE_ENABLED = "fix.hide.enabled";
 
+    /**
+     * 打卡时刻按需查看开关（非超管）：0=关闭（默认），1=开启。
+     * <p>
+     * 只控制"考勤管理员能否逐条点击查看单条记录的精确打卡时刻"：批量接口（列表/按天/日汇总/导出）
+     * 对非超管恒定不下发时刻，不随本开关变化；考勤看板角色（VIEWER）与员工角色（EMPLOYEE）恒定不可查看。
+     */
+    public static final String KEY_RECORD_PUNCH_TIME_VISIBLE = "record.punch.time.visible";
+
     /** ===== 消息提醒（Webhook） ===== */
     public static final String KEY_NOTIFY_ENABLED = "notify.enabled";
     /** GENERIC=通用 JSON；WECOM=企业微信群机器人 text 格式 */
@@ -128,6 +136,15 @@ public class AttConfigService {
         } catch (NumberFormatException e) {
             return def;
         }
+    }
+
+    /**
+     * 打卡时刻按需查看开关是否开启（默认关闭）。
+     * <p>
+     * 与其它配置一致：不做进程内缓存，实时读库——超管在系统设置里一关，考勤管理员的下一次点击立即被拒。
+     */
+    public boolean punchTimeVisible() {
+        return getBool(KEY_RECORD_PUNCH_TIME_VISIBLE, false);
     }
 
     /**

@@ -136,4 +136,50 @@ class SystemConfigControllerTest {
         assertEquals(200, controller.saveSystem(body, null).getCode());
         verify(cfg, never()).put(eq(SystemConfigController.KEY_LOGO), anyString());
     }
+
+    @Test
+    @DisplayName("打卡时刻按需查看开关：GET 透出当前值、PUT 落库并记「旧值→新值」审计、非法取值 400")
+    void punchTimeVisibleSwitch() {
+        // 读：默认关闭
+        when(cfg.punchTimeVisible()).thenReturn(false);
+        assertEquals(Boolean.FALSE, controller.getSystem().getData().get("punchTimeVisible"));
+        // 公开接口不暴露内部策略开关（无需登录的接口只给品牌信息）
+        assertFalse(controller.publicInfo().getData().containsKey("punchTimeVisible"));
+
+        // 写：关→开，落库 '1' 且审计带旧值→新值
+        when(cfg.punchTimeVisible()).thenReturn(false);
+        Map<String, String> on = new HashMap<>();
+        on.put("systemName", "考勤系统");
+        on.put("punchTimeVisible", "true");
+        assertEquals(200, controller.saveSystem(on, null).getCode());
+        verify(cfg).put(AttConfigService.KEY_RECORD_PUNCH_TIME_VISIBLE, "1");
+        verify(opLog).log(isNull(), eq("SYSTEM_CONFIG"), eq("修改系统设置"),
+            argThat(d -> d != null && d.contains("打卡时刻按需查看:关→开")));
+
+        // 写：开→关（兼容 0/1 写法）
+        when(cfg.punchTimeVisible()).thenReturn(true);
+        Map<String, String> off = new HashMap<>();
+        off.put("systemName", "考勤系统");
+        off.put("punchTimeVisible", "0");
+        assertEquals(200, controller.saveSystem(off, null).getCode());
+        verify(cfg).put(AttConfigService.KEY_RECORD_PUNCH_TIME_VISIBLE, "0");
+        verify(opLog).log(isNull(), eq("SYSTEM_CONFIG"), eq("修改系统设置"),
+            argThat(d -> d != null && d.contains("打卡时刻按需查看:开→关")));
+
+        // 非法取值直接 400，且不写任何配置
+        Map<String, String> bad = new HashMap<>();
+        bad.put("systemName", "考勤系统");
+        bad.put("punchTimeVisible", "yes");
+        assertEquals(400, controller.saveSystem(bad, null).getCode());
+        verify(cfg, never()).put(eq(AttConfigService.KEY_RECORD_PUNCH_TIME_VISIBLE), eq("yes"));
+    }
+
+    @Test
+    @DisplayName("未传 punchTimeVisible 时不改动开关（老客户端兼容）")
+    void saveSystemWithoutSwitchKeepsExisting() {
+        Map<String, String> body = new HashMap<>();
+        body.put("systemName", "新名称");
+        assertEquals(200, controller.saveSystem(body, null).getCode());
+        verify(cfg, never()).put(eq(AttConfigService.KEY_RECORD_PUNCH_TIME_VISIBLE), anyString());
+    }
 }

@@ -49,13 +49,14 @@ public class SystemConfigController {
     @GetMapping("/system")
     @RequirePerm(Perms.SYSTEM_CONFIG)
     public Result<Map<String, Object>> getSystem() {
-        return Result.ok(brandingSettings());
+        return Result.ok(systemSettings());
     }
 
     /**
-     * 保存系统名称、页脚版权信息与自定义 LOGO。
+     * 保存系统名称、页脚版权信息、自定义 LOGO 与「打卡时刻按需查看」开关。
      * <p>
-     * copyright / logo 可省略（老客户端只传 systemName 时保持原值）；传空串表示恢复默认/清除。
+     * copyright / logo / punchTimeVisible 均可省略（老客户端只传 systemName 时保持原值）；
+     * 传空串表示恢复默认/清除。
      */
     @PutMapping("/system")
     @RequirePerm(Perms.SYSTEM_CONFIG)
@@ -83,14 +84,38 @@ public class SystemConfigController {
                 return Result.fail(400, e.getMessage());
             }
         }
+        // 打卡时刻按需查看开关：只收 true/false（兼容 1/0），缺省表示不改
+        boolean hasPunchVisible = body.containsKey("punchTimeVisible");
+        boolean punchVisible = false;
+        if (hasPunchVisible) {
+            Boolean parsed = parseSwitch(body.get("punchTimeVisible"));
+            if (parsed == null) return Result.fail(400, "打卡时刻查看开关只能为 true 或 false");
+            punchVisible = parsed;
+        }
+        // 开关旧值必须在落库前读取，审计要记「旧值→新值」
+        boolean oldPunchVisible = configService.punchTimeVisible();
         // 全部校验通过后再落库，避免"名称已改、版权/LOGO 校验失败"的半更新
         configService.put(KEY_SYSTEM_NAME, name);
         if (hasCopyright) configService.put(KEY_COPYRIGHT, copyright);
         if (hasLogo) configService.put(KEY_LOGO, logo);
+        if (hasPunchVisible) {
+            configService.put(AttConfigService.KEY_RECORD_PUNCH_TIME_VISIBLE, punchVisible ? "1" : "0");
+        }
         opLog.log(request, "SYSTEM_CONFIG", "修改系统设置",
             name + (hasCopyright ? " 版权:" + (copyright.isEmpty() ? "默认" : copyright) : "")
-                + (hasLogo ? " LOGO:" + (logo.isEmpty() ? "已清除" : "已设置") : ""));
-        return Result.ok(brandingSettings());
+                + (hasLogo ? " LOGO:" + (logo.isEmpty() ? "已清除" : "已设置") : "")
+                + (hasPunchVisible
+                    ? " 打卡时刻按需查看:" + (oldPunchVisible ? "开" : "关") + "→" + (punchVisible ? "开" : "关")
+                    : ""));
+        return Result.ok(systemSettings());
+    }
+
+    /** 开关解析：仅接受 true/false（兼容 1/0）；其他取值返回 null 由调用方报 400 */
+    private static Boolean parseSwitch(String raw) {
+        String v = raw == null ? "" : raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("1".equals(v) || "true".equals(v)) return Boolean.TRUE;
+        if ("0".equals(v) || "false".equals(v)) return Boolean.FALSE;
+        return null;
     }
 
     /**
@@ -248,6 +273,19 @@ public class SystemConfigController {
         // 是否自定义过：前端据此区分「默认文案跟随系统名」与「自定义固定文案」
         m.put("copyrightCustom", raw != null && !raw.isBlank());
         m.put("logo", logo());
+        return m;
+    }
+
+    /**
+     * 系统设置页完整视图 = 品牌信息 + 内部策略开关。
+     * <p>
+     * 只给 {@code /api/config/system}（需 system.config 权限）用：公开接口 {@code /api/config/public}
+     * 仍只返回品牌信息，不对外暴露内部策略开关。
+     */
+    private Map<String, Object> systemSettings() {
+        Map<String, Object> m = brandingSettings();
+        // 打卡时刻按需查看开关（默认关）：前端系统设置页据此渲染开关，非超管页面据此决定是否显示「查看」入口
+        m.put("punchTimeVisible", configService.punchTimeVisible());
         return m;
     }
 }
