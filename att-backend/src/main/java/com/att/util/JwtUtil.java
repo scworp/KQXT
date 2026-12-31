@@ -29,7 +29,8 @@ public class JwtUtil {
 
     private static final Logger log = LoggerFactory.getLogger(JwtUtil.class);
     private static final ObjectMapper mapper = new ObjectMapper();
-    private static final long EXPIRE_MS = 24 * 3600 * 1000; // 24小时
+    /** Token 有效期（毫秒），默认 24 小时；启动时由 att.token.expire-hours 注入覆盖 */
+    private static volatile long expireMs = 24L * 3600 * 1000;
     private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder B64D = Base64.getUrlDecoder();
 
@@ -38,6 +39,18 @@ public class JwtUtil {
     public JwtUtil(@Value("${att.token.secret:}") String secret,
                    @Value("${att.token.secret-file:./.att-token-secret}") String secretFile) {
         this.secret = resolveSecret(secret, secretFile).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 配置 Token 有效期（小时），由 Spring 启动注入 att.token.expire-hours（默认 24）。
+     * 静态字段供已有调用方无感复用；直接 new JwtUtil(...) 的单测保持默认 24 小时。
+     */
+    @Value("${att.token.expire-hours:24}")
+    public void setExpireHours(long hours) {
+        if (hours <= 0 || hours > Long.MAX_VALUE / 3600000L) {
+            throw new IllegalArgumentException("att.token.expire-hours 超出允许范围");
+        }
+        expireMs = hours * 3600L * 1000L;
     }
 
     /**
@@ -73,7 +86,7 @@ public class JwtUtil {
             payload.put("username", username);
             payload.put("role", role);
             payload.put("tv", tokenVersion != null ? tokenVersion : 0);
-            payload.put("expire", System.currentTimeMillis() + EXPIRE_MS);
+            payload.put("expire", System.currentTimeMillis() + expireMs);
             String payloadPart = B64.encodeToString(
                 mapper.writeValueAsString(payload).getBytes(StandardCharsets.UTF_8));
             return payloadPart + "." + sign(payloadPart);

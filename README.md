@@ -41,16 +41,16 @@ cd /opt/kq
 #### 第 2 步：下载预构建一体包
 
 ```bash
-curl -L -o attendance.jar https://github.com/scworp/KQXT/releases/download/v2026.12.30/attendance.jar
+curl -L -o attendance.jar https://github.com/scworp/KQXT/releases/download/v2026.12.31/attendance.jar
 ```
 
 Windows PowerShell 可用：
 
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/scworp/KQXT/releases/download/v2026.12.30/attendance.jar" -OutFile "attendance.jar"
+Invoke-WebRequest -Uri "https://github.com/scworp/KQXT/releases/download/v2026.12.31/attendance.jar" -OutFile "attendance.jar"
 ```
 
-校验下载完整性（`v2026.12.30` 的 SHA-256 为 `1ac74af06056653f6685056deec1e8d604ac3f388973b6b69b9b86e5d4f7ae4d`，其他版本见对应 Release 说明）：
+校验下载完整性（`v2026.12.31` 的 SHA-256 为 `ab68ceb1a6fee68234619c9134b05595b73c5ccc7227c216099aa2ff2d6a9e45`，其他版本见对应 Release 说明）：
 
 ```bash
 sha256sum attendance.jar          # Linux / macOS
@@ -203,6 +203,7 @@ cd att-frontend && npm install && npm run dev
 | `ATT_BACKUP_DIR` | `./backup` | 自动备份目录（Compose 为 `/data/backup`） |
 | `ATT_BACKUP_KEEP` | `14` | 本地备份保留份数 |
 | `ATT_TOKEN_SECRET` | 自动生成 | 登录 Token 签名密钥，持久化到 `.att-token-secret` / `data/.att-token-secret` |
+| `ATT_TOKEN_EXPIRE_HOURS` | `24` | 登录 Token 有效期（小时） |
 | `ATT_CRED_KEY` | 自动生成 | 设备凭据加密密钥，持久化到 `.att-cred-key` / `data/.att-cred-key` |
 | `ATT_WEBHOOK_SECRET` | 空 | 设备 Webhook 密钥；留空时仅允许本机调用 |
 | `ATT_ICLOCK_SECRET` | 空 | `/iclock` 设备密钥；配置后强制校验，不再按 IP 放行 |
@@ -222,7 +223,7 @@ cd att-frontend && npm install && npm run dev
 | `att-backend/` | Java 后端源码、Mapper XML、建表脚本 `schema.sql`、节假日 JSON 与 JUnit 单测；`pom.xml` 为 Maven 入口 |
 | `att-frontend/` | Vue 3 前端源码（视图、组件、路由、工具）；`package.json` 提供 `dev` / `lint` / `build` |
 | `deploy/` | Windows 原生部署脚本与说明（`start.bat`、`stop.bat`、`config.bat`、`run.ps1`、`restore.ps1`、`README.txt`） |
-| `fnos-package/` | Docker Compose 部署模板与脚本（`docker-compose.yml`、`.env.example`、`install.sh`、`restore.sh`、`uninstall.sh`、`README.txt`）；`.env` 与 `data/` 不入库，由 `install.sh` 生成 |
+| `fnos-package/` | Docker Compose 部署模板与脚本（`docker-compose.yml`、`.env.example`、`install.sh`、`upgrade.sh`、`restore.sh`、`uninstall.sh`、`README.txt`）；`.env` 与 `data/` 不入库，由 `install.sh` 生成 |
 | `tools/` | 回归与门禁脚本：`gate.py` / `gate.bat`、`regress.py`、`extra_test.py` |
 | `start.ps1` | 本地一键启动脚本 |
 | `初始账号密码.txt` | 本地演示/回归库口令参考（**不适用于全新部署，不含生产口令**） |
@@ -313,6 +314,18 @@ cd att-frontend && npm install && npm run dev
 - Docker 部署：在 `/opt/kq` 下执行 `sh restore.sh` 恢复最新备份，或 `sh restore.sh data/backup/<备份文件名>` 指定版本。
 - Windows 部署：在 `deploy/` 下执行 `powershell -ExecutionPolicy Bypass -File restore.ps1`。
 - 手工迁移：停止服务 → 覆盖 `att.db`（若有 `att.db-wal`、`att.db-shm` 一并处理）→ 启动服务。
+
+### 升级预构建包（Docker 部署）
+
+将新 `attendance.jar` 放到部署目录（例如 `attendance-new.jar`），然后执行：
+
+```bash
+sh upgrade.sh attendance-new.jar
+```
+
+脚本会先把旧包备份为 `attendance.jar.bak-<时间戳>`，再用新包覆盖 `attendance.jar`、执行 `docker compose restart`，并轮询本机服务端口的健康检查（最多 60 秒）。省略参数时默认使用同目录 `attendance-new.jar`。
+
+升级脚本**不会修改 `.env`、`docker-compose.yml` 与 `data/`**，也不自动删除历史备份（超过 3 份时会提示人工清理）；健康检查失败时会给出日志查看与回滚命令并返回非零退出码。
 
 ---
 

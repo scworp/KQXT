@@ -2817,13 +2817,28 @@ def group_rule_grace_persist(admin):
     check("宽限10：09:11 仍迟到 1 分钟",
           edge and edge.get("status") == "LATE" and edge.get("lateMinutes") == 1, edge)
 
-    # 恢复原规则宽限，避免污染后续 group
+    # 恢复原规则宽限，避免污染后续 group；偶发 SQLITE_BUSY 写锁时短时重试（最多 3 次、间隔 0.3s）
     rule, periods = load_rule()
     for p in periods:
         if p.get("periodNo") == 1:
             p["lateGraceMin"] = 0
-    save(rule, periods)
-    check("恢复宽限=0（不污染后续用例）", db_grace() == 0, db_grace())
+    last_save = (0, {})
+    for attempt in range(3):
+        last_save = save(rule, periods)
+        st, r = last_save
+        if st == 200 and r.get("code") == 200:
+            break
+        msg = json.dumps(r, ensure_ascii=False, default=str)
+        busy = any(k in msg for k in ("SQLITE_BUSY", "database is locked",
+                                      "database table is locked", "database is busy", "写锁"))
+        if busy and attempt < 2:
+            time.sleep(0.3)
+            continue
+        break
+    grace = db_grace()
+    check("恢复宽限=0（不污染后续用例）",
+          last_save[0] == 200 and last_save[1].get("code") == 200 and grace == 0,
+          {"save": last_save, "grace": grace})
 
 
 def group_security_p0_p2(admin, viewer):

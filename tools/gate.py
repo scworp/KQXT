@@ -17,6 +17,7 @@
 """
 import argparse
 import datetime
+import json
 import os
 import re
 import shutil
@@ -24,7 +25,9 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
@@ -239,12 +242,61 @@ def start_server(jar, db, port, base_env, logs, tag):
     return proc, e
 
 
+def step_login_probe(base, env, logs):
+    """回归前置断言：用实际 /api/auth/login 探测三个回归账号，防止口令不匹配引发误导性 TypeError"""
+    t0 = time.time()
+    accounts = (
+        ("admin", env.get("REGRESS_ADMIN_PWD", "admin123")),
+        ("manager", env.get("REGRESS_MANAGER_PWD", "manager123")),
+        ("viewer", env.get("REGRESS_VIEWER_PWD", "viewer123")),
+    )
+    failures = []
+    for username, pwd in accounts:
+        data = json.dumps({"username": username, "password": pwd}).encode("utf-8")
+        req = urllib.request.Request(base + "/api/auth/login", data=data,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        status = 0
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                status = resp.status
+                body = resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            status = e.code
+            body = e.read().decode("utf-8", "replace")
+        except Exception as e:
+            body = "请求异常: " + repr(e)
+        try:
+            obj = json.loads(body)
+            data_obj = obj.get("data")
+            token = data_obj.get("token") if isinstance(data_obj, dict) else None
+            ok = status == 200 and obj.get("code") == 200 and bool(token)
+            brief = str({k: obj[k] for k in ("code", "msg", "message") if k in obj}) or body[:200]
+        except Exception:
+            ok = False
+            brief = body[:200]
+        if not ok:
+            failures.append(f"账号 {username}: HTTP {status}, 响应摘要 {brief[:200]}")
+    ok = not failures
+    add("回归账号登录探测", ok, f"{len(accounts) - len(failures)}/{len(accounts)}", time.time() - t0)
+    for line in failures:
+        log("  登录前置断言失败: " + line)
+    if failures:
+        log("  请核对基线库三个回归账号的口令，或通过 REGRESS_ADMIN_PWD / REGRESS_MANAGER_PWD /")
+        log("  REGRESS_VIEWER_PWD（或 .temp/regress/gate.env）传入实际口令；门禁已终止。")
+    return ok
+
+
 def step_regress(phase, base, db, env, logs):
     t0 = time.time()
     lf = os.path.join(logs, f"regress-{phase}.log")
     # -u：不缓冲输出，进程异常中断时也能读到已执行到哪一条
     cmd = [sys.executable, "-u", os.path.join(TOOLS, "regress.py"), phase, base]
-    rc, out = run(cmd, cwd=ROOT, env=env, logfile=lf)
+    try:
+        rc, out = run(cmd, cwd=ROOT, env=env, logfile=lf)
+    except Exception as e:
+        log("  回归执行异常: " + repr(e))
+        add(f"阶段{'一' if phase == 'phase1' else '二'}回归", False, repr(e), time.time() - t0)
+        return False
     p, total, _ = parse_result(out, phase)
     ok = rc == 0 and total > 0 and p == total
     detail = f"{p}/{total}" + ("" if ok else f" rc={rc}")
@@ -257,8 +309,13 @@ def step_regress(phase, base, db, env, logs):
 def step_extra(base, env, logs):
     t0 = time.time()
     lf = os.path.join(logs, "extra.log")
-    rc, out = run([sys.executable, "-u", os.path.join(TOOLS, "extra_test.py"), base],
-                  cwd=ROOT, env=env, logfile=lf)
+    try:
+        rc, out = run([sys.executable, "-u", os.path.join(TOOLS, "extra_test.py"), base],
+                      cwd=ROOT, env=env, logfile=lf)
+    except Exception as e:
+        log("  补充测试执行异常: " + repr(e))
+        add("补充测试", False, repr(e), time.time() - t0)
+        return False
     p, total, _ = parse_result(out, "extra")
     ok = rc == 0 and total > 0 and p == total
     detail = f"{p}/{total}" + ("" if ok else f" rc={rc}")
@@ -347,6 +404,8 @@ def main():
             "REGRESS_VIEWER_PWD": os.environ.get("REGRESS_VIEWER_PWD", "viewer123"),
         }
         proc, _ = start_server(jar, db, port, base_env, logs, "before")
+        if not step_login_probe(base, base_env, logs):
+            return 1
         ok_all &= step_regress("phase1", base, db, base_env, logs)
 
         # 模拟重启，验证幂等性
